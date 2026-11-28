@@ -17,6 +17,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -31,7 +32,6 @@ import (
 
 	inboundmcp "github.com/claudioed/order-management/internal/adapters/inbound/mcp"
 	"github.com/claudioed/order-management/internal/adapters/outbound/analyticsstore"
-	"github.com/claudioed/order-management/internal/adapters/outbound/memory"
 	"github.com/claudioed/order-management/internal/adapters/outbound/postgres"
 	"github.com/claudioed/order-management/internal/adapters/outbound/telemetry"
 	"github.com/claudioed/order-management/internal/analytics/report"
@@ -39,6 +39,10 @@ import (
 	"github.com/claudioed/order-management/internal/application/usecases"
 	"github.com/claudioed/order-management/internal/bootretry"
 )
+
+// errNoDatabaseURL is the ADR 0055 boot error: Postgres is the only runtime,
+// so there is no in-memory fallback for a missing DATABASE_URL.
+var errNoDatabaseURL = errors.New("DATABASE_URL is required: order-management runs on real Postgres only (no in-memory mode; ADR 0055)")
 
 func main() {
 	if err := run(); err != nil {
@@ -52,6 +56,14 @@ func run() error {
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel(getenv("LOG_LEVEL", "info"))}))
 	slog.SetDefault(logger)
+
+	// ADR 0055: DATABASE_URL is validated BEFORE telemetry, the listener
+	// or any dial, and the error names the variable — this binary has no
+	// in-memory mode for orders.
+	databaseURL := os.Getenv("DATABASE_URL")
+	if strings.TrimSpace(databaseURL) == "" {
+		return errNoDatabaseURL
+	}
 
 	// Same non-blocking telemetry setup as the HTTP service: an unreachable
 	// Collector degrades to dropped telemetry, never a server that won't start.
@@ -73,7 +85,6 @@ func run() error {
 	}()
 
 	httpAddr := getenv("MCP_ADDR", ":8090")
-	databaseURL := os.Getenv("DATABASE_URL")
 	// See cmd/order/main.go's identical fallback and buildRepoAdapters'
 	// doc comment for the full "why" (session-scoped pg_advisory_lock vs
 	// PgBouncer transaction-pooling incompatibility, ADR
@@ -94,9 +105,9 @@ func run() error {
 	// queries -- completely separate from the OLTP DATABASE_URL orders/
 	// GetOrder use above. An unset ANALYTICS_DATABASE_URL falls back to an
 	// empty in-memory store rather than failing the whole MCP server to
-	// start: get_promise_health then simply reports all-zero KPIs, the same
-	// "degrade, don't crash" posture buildAdapters already uses for
-	// DATABASE_URL.
+	// start: get_promise_health then simply reports all-zero KPIs. (Only
+	// the analytics read degrades; the OLTP DATABASE_URL above is
+	// mandatory and has no fallback, ADR 0055.)
 	promiseHealthStore, closePromiseHealth := buildPromiseHealthStore(context.Background(), logger)
 	defer closePromiseHealth()
 
@@ -144,11 +155,12 @@ func newRouter(mcpHandler http.Handler, serviceName string) http.Handler {
 	return r
 }
 
-// buildAdapters wires the Postgres OrderRepo when DATABASE_URL is set, or
-// falls back to the in-memory repo for local development without a
-// database -- exactly as cmd/order/main.go's buildRepoAdapters does
-// (minus the event publisher, which only the write-side OLTP binary
-// needs).
+// buildAdapters wires the Postgres OrderRepo. DATABASE_URL is mandatory
+// (ADR 0055): a blank value is an error naming the variable, never a
+// silent fall back to the in-memory repo (that is a test double and lives
+// only in *_test.go files) — mirroring cmd/order's buildRepoAdapters and
+// cmd/a2a's buildAdapters exactly (minus the event publisher, which only
+// the write-side OLTP binary needs).
 //
 // migrationsDatabaseURL is used ONLY for the golang-migrate step below,
 // mirroring cmd/order/main.go's buildRepoAdapters exactly — see its doc
@@ -170,9 +182,8 @@ func newRouter(mcpHandler http.Handler, serviceName string) http.Handler {
 func buildAdapters(ctx context.Context, databaseURL, migrationsDatabaseURL, migrationsPath string, logger *slog.Logger) (ports.OrderRepo, func(), error) {
 	noop := func() {}
 
-	if databaseURL == "" {
-		logger.Info("database url not configured; using in-memory adapters")
-		return memory.NewOrderRepo(), noop, nil
+	if strings.TrimSpace(databaseURL) == "" {
+		return nil, noop, errNoDatabaseURL
 	}
 
 	if err := bootretry.Retry(ctx, logger, "run migrations", func() error {

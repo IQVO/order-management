@@ -63,7 +63,7 @@ internal/
     outbound/inventorystorage/  HTTP client: POST /reservations,
                                  DELETE /reservations/{id}
     outbound/productclassificationcopy/  local copy of product-master classifications
-                                 (Postgres / in-memory) + permissive lookup (ADR 0036)
+                                 (Postgres, mandatory — ADR 0055) + permissive lookup (ADR 0036)
     outbound/kafka/           integration + analytics publishers
     outbound/kafkacatalog/    process-path catalogue cache (Kafka)
     outbound/kafkacptschedule/  CPT schedule cache (Kafka)
@@ -71,7 +71,7 @@ internal/
     outbound/pathcapacity/    "unknown capacity" default
     outbound/postgres/        pgxpool repos, transactional outbox + relay,
                                unit of work, housekeeping sweeper
-    outbound/memory/          in-memory repos + clocks
+    outbound/memory/          in-memory repos + clocks (test doubles only, ADR 0055)
     outbound/events/          log publisher (default EVENT_PUBLISHER=log)
     outbound/analyticsstore/  analytics projection + report queries
     outbound/telemetry/       OpenTelemetry metrics and traces (OTLP push)
@@ -183,9 +183,9 @@ Source: `cmd/order/main.go`, `cmd/mcp/main.go`, `cmd/order-projector/main.go`, `
 | Port | Responsibility | Implementations |
 | --- | --- | --- |
 | `OrderRepo` | Persist/retrieve `Order`; mint IDs | `postgres`, `memory` |
-| `EventPublisher` | Publish a `shared.DomainEvent` | `events` (log), `postgres` (transactional outbox, ADR 0022), `kafka` (integration + analytics fan-out, direct or via the outbox relay) |
+| `EventPublisher` | Publish a `shared.DomainEvent` | `events` (log), `postgres` (transactional outbox, ADR 0022), `kafka` (integration + analytics, via the outbox relay — ADR 0055) |
 | `UnitOfWork` | Bracket a Save + Publish(es) atomically (ADR 0022) | `postgres` (real Postgres transaction), nil (pass-through) |
-| `Clock` | `Now()` — makes promise computation deterministic in tests | `memory.SystemClock`, fixed clocks in tests |
+| `Clock` | `Now()` — makes promise computation deterministic in tests | `system.Clock`, fixed clocks in tests |
 | `OrderMetrics` | Order accepted/rejected counter | `telemetry` (OpenTelemetry) |
 | `InventoryReservationClient` | `Reserve`/`Revoke` against inventory-storage | `outbound/inventorystorage` (http), permissive no-op |
 | `ProductClassificationLookup` | Product attributes for path eligibility (ADR 0016), read from a local copy of product-master events (ADR 0036) | `outbound/productclassificationcopy` (Postgres, memory), permissive |
@@ -231,9 +231,11 @@ environment variables.
 Every variable each binary reads, with its default and the file that
 reads it, is listed in [Configuration](/docs/operations/configuration).
 
-The in-memory fallback is deliberate: `go run ./cmd/order` with no
-environment at all starts a fully functional service, which is what makes
-the `httptest` suite cheap to run.
+There is no in-memory runtime (ADR 0055): `DATABASE_URL` is mandatory and
+a boot without it fails naming the variable. What keeps the `httptest`
+suite cheap is that it constructs the server directly on the in-memory
+test doubles — which live only in `*_test.go` files, no `cmd/` binary
+imports them.
 
 ## Quality gates
 

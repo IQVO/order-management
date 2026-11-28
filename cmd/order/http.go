@@ -8,7 +8,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	inboundhttp "github.com/claudioed/order-management/internal/adapters/inbound/http"
-	"github.com/claudioed/order-management/internal/adapters/outbound/memory"
 	"github.com/claudioed/order-management/internal/adapters/outbound/telemetry"
 	"github.com/claudioed/order-management/internal/application/ports"
 	"github.com/claudioed/order-management/internal/application/usecases"
@@ -21,7 +20,7 @@ import (
 func buildInboundServer(
 	orders ports.OrderRepo,
 	publisher ports.EventPublisher,
-	clock memory.SystemClock,
+	clock ports.Clock,
 	promise order.PromisePolicy,
 	inventory ports.InventoryReservationClient,
 	classification ports.ProductClassificationLookup,
@@ -41,9 +40,9 @@ func buildInboundServer(
 		CancelOrder:     &usecases.CancelOrder{Orders: orders, Inventory: inventory, Events: publisher, Clock: clock, DemandProjection: demand, UnitOfWork: uow},
 		GetOrder:        &usecases.GetOrder{Orders: orders},
 		// IdempotencyPool reuses the SAME pool buildRepoAdapters opened
-		// against DATABASE_URL (nil in the in-memory dev/test
-		// configuration) — see Server.IdempotencyPool's doc comment and
-		// the idempotency-key-middleware ADR.
+		// against the mandatory DATABASE_URL (ADR 0055) — see
+		// Server.IdempotencyPool's doc comment and the
+		// idempotency-key-middleware ADR.
 		IdempotencyPool: dbPool,
 		// readiness backs GET /readyz (ADR-0025 §graceful shutdown):
 		// flipped to not-ready as the FIRST step of shutdown, below,

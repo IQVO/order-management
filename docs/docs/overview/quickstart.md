@@ -2,7 +2,7 @@
 id: quickstart
 title: Quickstart
 sidebar_label: Quickstart
-description: Prerequisites, make targets, running cmd/order in memory, with Postgres and with the fleet Kafka broker, and the first curl calls with the responses a local run actually returned.
+description: Prerequisites, make targets, running cmd/order on Postgres (mandatory, ADR 0055) and with the fleet Kafka broker, and the first curl calls with the responses a local run actually returned.
 ---
 
 # Quickstart
@@ -33,35 +33,11 @@ There is no `run` target: start a binary with `go run ./cmd/<name>`. The
 full list, including `bdd`, `contract`, `mutation-fast` and `vuln`, is on
 [Testing](/docs/development/testing).
 
-## Option A — in memory, no database
+## Option A — with Postgres (the only runtime)
 
-```bash
-go run ./cmd/order
-```
-
-With no `DATABASE_URL` the service uses in-memory repositories and the
-log event publisher. It needs nothing else to start. The first lines of a
-real run (trimmed):
-
-```text
-{"level":"INFO","msg":"telemetry configured","service_name":"order-management","service_version":"dev","environment":"local","otlp_endpoint":"localhost:4317"}
-{"level":"INFO","msg":"database url not configured; using in-memory adapters"}
-{"level":"WARN","msg":"inventory-storage client in permissive (no-op) mode; allocation will refuse to run",...}
-{"level":"WARN","msg":"product classification lookup in permissive (fail-open) mode; ...",...}
-{"level":"WARN","msg":"process-path catalogue source not configured; ReceiveOrder will skip path validation, ...",...}
-{"level":"WARN","msg":"KAFKA_BROKERS not configured; RepromiseOrder consumer will not run, OrderRepromised will never fire",...}
-{"level":"INFO","msg":"http server listening","addr":":8080"}
-```
-
-Every WARN line names an integration that is switched off and the
-variable that switches it on. With no OTel collector running, telemetry is
-dropped silently.
-
-In this mode `POST /orders` does **not** need an `Idempotency-Key`, and
-allocation never succeeds: the inventory client is permissive, so new
-orders stay `Received` with `Pending` lines.
-
-## Option B — with Postgres
+There is no in-memory mode (ADR 0055): `DATABASE_URL` is mandatory and the
+binary refuses to boot without it, naming the variable. A disposable local
+Postgres is enough:
 
 ```bash
 docker compose up -d postgres     # postgres:16 on localhost:5434, user/password/db "order"
@@ -70,11 +46,31 @@ export DATABASE_URL='postgres://order:order@localhost:5434/order?sslmode=disable
 go run ./cmd/order                # applies migrations/ before listening
 ```
 
-Migrations run at every boot; there is no separate step. With a database,
-`POST /orders` requires an `Idempotency-Key` header and the housekeeping
-sweeper runs hourly.
+A boot without `DATABASE_URL` fails immediately:
 
-## Option C — with Kafka and the sibling services
+```text
+{"level":"ERROR","msg":"service exited with error","error":"DATABASE_URL is required: order-management runs on real Postgres only (no in-memory mode; ADR 0055)"}
+```
+
+Migrations run at every boot; there is no separate step. `POST /orders`
+requires an `Idempotency-Key` header and the housekeeping sweeper runs
+hourly. The first lines of a real run (trimmed):
+
+```text
+{"level":"INFO","msg":"telemetry configured","service_name":"order-management","service_version":"dev","environment":"local","otlp_endpoint":"localhost:4317"}}
+{"level":"WARN","msg":"inventory-storage client in permissive (no-op) mode; allocation will refuse to run",...}}
+{"level":"WARN","msg":"product classification lookup in permissive (fail-open) mode; ...",...}}
+{"level":"WARN","msg":"process-path catalogue source not configured; ReceiveOrder will skip path validation, ...",...}}
+{"level":"WARN","msg":"KAFKA_BROKERS not configured; RepromiseOrder consumer will not run, OrderRepromised will never fire",...}}
+{"level":"INFO","msg":"http server listening","addr":":8080"}}
+```
+
+Every WARN line names an integration that is switched off and the
+variable that switches it on. With no OTel collector running, telemetry is
+dropped silently. With the permissive inventory client, allocation never
+succeeds: new orders stay `Received` with `Pending` lines.
+
+## Option B — with Kafka and the sibling services
 
 The fleet runs **one** Kafka broker, inside the kind cluster, reachable
 from the host at `localhost:9092`. Bring the cluster up with
@@ -122,10 +118,9 @@ there.
 
 ## First calls
 
-These are the responses of a local in-memory run (Option A, plus
-`PLANNED_CAPACITY_CONSUMER_GROUP=docs-local` and
-`PLANNED_CAPACITY_SITE_ID=SIM1` so that `/planned-capacity` exists),
-captured on 2026-10-12.
+These are the responses of a local run on the disposable Postgres above
+(Option A, plus `PLANNED_CAPACITY_CONSUMER_GROUP=docs-local` and
+`PLANNED_CAPACITY_SITE_ID=SIM1` so that `/planned-capacity` exists).
 
 ```bash
 curl -s localhost:8080/healthz

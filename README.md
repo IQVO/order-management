@@ -128,15 +128,17 @@ internal/
     kafka/cloudevents/            the only CloudEvents 1.0 New/Decode helper
     outbound/inventorystorage/    POST /reservations, DELETE /reservations/{id}
     outbound/productclassificationcopy/ local copy of product-master
-                                  classifications (Postgres/in-memory) +
-                                  permissive lookup (ADR 0036)
+                                  classifications (Postgres, mandatory —
+                                  ADR 0055) + permissive lookup (ADR 0036)
     outbound/kafkacatalog/, kafkacptschedule/, kafkapathcapacity/
                                   capability caches (PATH_CATALOGUE_SOURCE=kafka)
     outbound/pathcapacity/        "unknown capacity" default
     outbound/postgres/            pgxpool repo, transactional outbox + relay,
                                   housekeeping sweeper, golang-migrate runner
-    outbound/memory/              in-memory repo + clocks for tests
+    outbound/memory/              in-memory repo + clocks for tests only
+                                  (no cmd/ binary imports it, ADR 0055)
     outbound/events/              log publisher (default, EVENT_PUBLISHER=log)
+    outbound/system/              the wall clock the binaries use
     outbound/kafka/               integration + analytics publishers
                                   (EVENT_PUBLISHER=kafka)
     outbound/analyticsstore/      analytics projection + report queries
@@ -175,18 +177,17 @@ BR2/BR3 are written up in
 
 ## Running locally
 
-### 1. Without a database (fastest)
+### 1. With Postgres (the only runtime)
 
-With no `DATABASE_URL`, the service starts on the in-memory adapters and is
-fully functional:
+There is no in-memory mode (ADR 0055): `DATABASE_URL` is mandatory and a
+boot without it fails immediately, naming the variable:
 
 ```bash
 go run ./cmd/order
-# {"level":"INFO","msg":"database url not configured; using in-memory adapters"}
-# {"level":"INFO","msg":"http server listening","addr":":8080"}
+# {"level":"ERROR","msg":"service exited with error","error":"DATABASE_URL is required: order-management runs on real Postgres only (no in-memory mode; ADR 0055)"}
 ```
 
-### 2. With Postgres
+Start a disposable Postgres first:
 
 ```bash
 docker compose up -d postgres          # Postgres 16 on localhost:5434
@@ -198,7 +199,7 @@ go run ./cmd/order                     # migrations run automatically at startup
 Migrations live in `migrations/` and are applied by `golang-migrate` on boot;
 there is no separate migrate step to remember.
 
-### 3. Wired to the real Supplier
+### 2. Wired to the real Supplier
 
 The outbound inventory-storage reservation client defaults to **permissive
 (no-op) mode**, so tests and CI never reach the network. (Product
@@ -225,7 +226,7 @@ Release no longer calls any Supplier synchronously — see
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HTTP_ADDR` | `:8080` | Listen address. |
-| `DATABASE_URL` | *(unset)* | Postgres DSN. Unset ⇒ in-memory adapters (and no `Idempotency-Key` middleware, no outbox, no sweeper). |
+| `DATABASE_URL` | *(none — **required**, ADR 0055)* | Postgres DSN. A boot without it fails naming the variable; the `Idempotency-Key` middleware, outbox and sweeper are always on. |
 | `MIGRATIONS_DATABASE_URL` | `DATABASE_URL` | Direct (non-PgBouncer) DSN used only by the migration step (ADR 0029). |
 | `MIGRATIONS_PATH` | `migrations` | golang-migrate source directory. |
 | `DEFAULT_SITE_ID` | `site-1` | Site whose CPT schedule the promise uses for an order without a `fulfillmentSiteId` (ADR 0014); an order that carries one is promised at its own site (ADR 0047). |
@@ -436,8 +437,8 @@ Skills are called as a `SendMessage` data part `{"skill": "<id>", "arguments": {
 
 Domain rejections come back in-band as an RFC 7807 `problem` with the REST
 adapter's classification (`404 order-not-found`, `400 empty-order-id`, `500`);
-unknown argument names are refused. Unlike `cmd/mcp` it has no in-memory or
-empty-analytics mode: `DATABASE_URL`, `ANALYTICS_DATABASE_URL` and
+unknown argument names are refused. Like every binary of this repo it has
+no in-memory mode (ADR 0055): `DATABASE_URL`, `ANALYTICS_DATABASE_URL` and
 `A2A_AGENT_URL` are mandatory. In Kubernetes the Helm chart deploys it as
 `<release>-a2a` (port 8093) when `a2a.enabled=true` (default `false`; requires
 `analytics.enabled=true`), with no Kafka configuration since it publishes

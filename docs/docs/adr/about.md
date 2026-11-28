@@ -69,7 +69,7 @@ Typos, broken links and formatting are of course fair game.
 | [0007](./0007-adopt-fleet-micro-frontend-console.md) | Adopt the fleet's micro-frontend console architecture (`order-mgmt-mfe`) | Accepted |
 | [0008](./0008-fulfillment-class-demand-shape-classifier.md) | FulfillmentClass — a demand-shape classifier, not a process-path name | Accepted |
 | [0009](./0009-standard-metrics-convention.md) | Standard metrics convention across the fleet (telemetry.Setup, otelchi, Tier-2 business-metric naming) | Accepted |
-| [0010](./0010-mcp-inbound-adapter.md) | Model Context Protocol as an inbound adapter, not a new service | Accepted; auth section superseded by ADR 0012 |
+| [0010](./0010-mcp-inbound-adapter.md) | Model Context Protocol as an inbound adapter, not a new service | Accepted; auth section superseded by ADR 0012; in-memory OrderRepo selection superseded by ADR 0055 |
 | [0011](./0011-adopt-fleet-rest-identity.md) | Adopt the fleet REST identity (static bearer keys, read/read-write scopes) | Superseded by ADR 0012 |
 | [0012](./0012-remove-rest-mcp-bearer-auth.md) | Remove the REST/MCP bearer auth layer | Accepted |
 | [0013](./0013-process-path-selection-as-a-domain-policy.md) | Process-path selection as a real domain policy, validated against a live catalogue | Accepted; extended by ADR 0021 |
@@ -81,7 +81,7 @@ Typos, broken links and formatting are of course fair game.
 | [0019](./0019-promise-kpis-on-order-funnel.md) | Promise KPIs on the Order Funnel data product (ADR 0014 §6, order-management half) | Accepted; amended 2026-10 (Network basis bucket) |
 | [0020](./0020-network-originated-demand-hold-and-deadline-feasibility.md) | Network-originated demand — release-on-allocation, deadline feasibility, and the Network promise basis | Accepted |
 | [0021](./0021-multi-path-attribute-driven-routing.md) | Multi-path attribute-driven routing — closes ADR-0013's original deferral | Accepted; candidate set amended by 0042 |
-| [0022](./0022-transactional-outbox.md) | Transactional outbox for order-management's dual-topic event publishing | Accepted |
+| [0022](./0022-transactional-outbox.md) | Transactional outbox for order-management's dual-topic event publishing | Accepted; in-memory and pool-less dev configuration superseded by ADR 0055 |
 | [0023](./0023-idempotency-key-middleware.md) | Transactional Idempotency-Key middleware for POST /orders | Accepted |
 | [0024](./0024-optimistic-concurrency-version-column.md) | Optimistic concurrency (version column) for the Order aggregate | Accepted |
 | [0025](./0025-resilience-circuit-breakers-retry-dlq-shutdown.md) | Resilience — circuit breakers, retry, DLQ, graceful shutdown | Accepted; product-classification breaker and retry superseded by ADR 0036 |
@@ -90,12 +90,12 @@ Typos, broken links and formatting are of course fair game.
 | [0028](./0028-inventory-storage-reservations-idempotency-key.md) | Idempotency-Key on inventory-storage reservation calls | Accepted |
 | [0029](./0029-migrations-direct-postgres-connection.md) | Migrations over a direct (non-PgBouncer) Postgres connection | Accepted |
 | [0030](./0030-cloudevents-mandatory-event-envelope.md) | CloudEvents 1.0 as the mandatory event envelope | Accepted |
-| [0031](./0031-consume-warehouse-planning-capacity-plans.md) | Consume warehouse-planning's capacity plans into a local planned-capacity read model | Accepted |
+| [0031](./0031-consume-warehouse-planning-capacity-plans.md) | Consume warehouse-planning's capacity plans into a local planned-capacity read model | Accepted; in-memory read model superseded by ADR 0055 |
 | [0032](./0032-housekeeping-sweeper-idempotency-keys-and-outbox.md) | Housekeeping sweeper for idempotency keys and published outbox rows | Accepted |
 | [0033](./0033-bootretry-and-kafka-writer-tuning.md) | Boot-time first-dial retry, synchronous-writer BatchTimeout/acks, and DLQ topic-create retry | Accepted |
 | [0034](./0034-raise-order-line-released-and-order-released.md) | Raise OrderLineReleased and OrderReleased at the release transition | Accepted |
 | [0035](./0035-site-sku-demand-projection-event.md) | SiteSkuDemandChanged — an additive, PII-free site/SKU demand projection event | Accepted |
-| [0036](./0036-product-classification-local-copy.md) | Product classification from a local copy of product-master events | Accepted |
+| [0036](./0036-product-classification-local-copy.md) | Product classification from a local copy of product-master events | Accepted; in-memory copy superseded by ADR 0055 |
 | [0037](./0037-send-line-no-on-reservations.md) | Send the order line number (lineNo) on POST /reservations | Accepted |
 | [0038](./0038-mfe-sends-idempotency-key-per-submission.md) | The operator MFE sends an Idempotency-Key per order submission | Accepted |
 | [0039](./0039-reports-api-openapi-contract.md) | The reports binary's routes are a contract: apis/openapi-reports.yaml | Accepted |
@@ -114,6 +114,7 @@ Typos, broken links and formatting are of course fair game.
 | [0052](./0052-consume-capacity-plan-superseded.md) | Consume CapacityPlanSuperseded: a superseded plan stops constraining orders | Accepted; extends 0031 §1 and §2 |
 | [0053](./0053-match-planned-capacity-by-plan-site-id.md) | Match planned capacity to an order's site by the plan's site_id | Accepted; amends 0031 §5 and extends §1 |
 | [0054](./0054-idempotency-replay-classes.md) | Every problem type has an idempotency replay class; a retryable refusal is not stored | Accepted; narrows 0023 §7 and 0048's replay sentence |
+| [0055](./0055-postgres-and-kafka-are-the-only-runtime.md) | Postgres and Kafka are the only runtime | Accepted |
 
 Each of these reconstructs a decision that is actually visible in this
 repository's `CLAUDE.md` and code — none is a generic placeholder.

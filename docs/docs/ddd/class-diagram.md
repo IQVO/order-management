@@ -577,7 +577,8 @@ flowchart LR
   end
   subgraph OUT["Outbound adapters"]
     PG["postgres<br/>OrderRepo, UnitOfWork, OutboxPublisher,<br/>OutboxRelay, Sweeper, PlannedCapacityRepo,<br/>ReleaseConfirmationRepo"]
-    MEM["memory<br/>in-memory repos, SystemClock"]
+    MEM["memory<br/>in-memory repos (test doubles, ADR 0055)"]
+    SYS["system<br/>Clock (the wall clock the binaries use)"]
     INV["inventorystorage<br/>Client, BreakerClient, PermissiveClient"]
     CLS["productclassificationcopy<br/>PostgresStore, MemoryStore, PermissiveLookup,<br/>Postgres/MemoryProcessedEvents"]
     CACHE["kafkacatalog, kafkacptschedule,<br/>kafkapathcapacity, pathcapacity"]
