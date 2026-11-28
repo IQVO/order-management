@@ -440,6 +440,21 @@ Other ADR-adjacent facts worth knowing without opening every file:
   `replay_class_test.go`. Narrows 0023 §7. A new problem type is classified
   by the PR that adds it.
 
+- **0055 — ACCEPTED: Postgres and Kafka are the only runtime.**
+  `validateBootEnv` (`cmd/order/main.go`) checks `DATABASE_URL` and, for a
+  publisher, `KAFKA_BROKERS` before any dial (`errNoDatabaseURL` in
+  `cmd/order/adapters.go`, `errKafkaPublisherNeedsBrokers` in
+  `cmd/order/kafka.go`); no non-test `cmd/` file imports
+  `adapters/outbound/memory` (the package stays for unit and BDD tests); the
+  wall clock is `adapters/outbound/system`; the contract job runs on
+  `postgres:16`. Mirrors inventory-storage ADR 0042.
+
+- **0056 — ACCEPTED: the projector dials only configured brokers.**
+  `cmd/order-projector/main.go` runs `validateBootEnv` before telemetry, the
+  admin listener and any dial; `errProjectorNeedsBrokers` names
+  `KAFKA_BROKERS`; the `localhost:9092` default is gone and
+  `runtime_refusal_test.go` pins it. Extends 0055 to the analytics side.
+
 - Gateway API `HTTPRoute` chart template exists (`charts/order-management`
   `values.yaml` `gatewayApi:` block, `enabled: false` by default) —
   it is not itself the subject of a numbered ADR in this list; check the

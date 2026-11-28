@@ -75,7 +75,7 @@ type ever appears in the domain layer.
 ## Run locally
 
 ```bash
-go run ./cmd/order                    # in-memory adapters if DATABASE_URL unset
+go run ./cmd/order                    # DATABASE_URL (and KAFKA_BROKERS to publish) required; no in-memory mode (ADR 0055)
 docker compose up -d postgres         # Postgres 16 on :5434
 # Kafka: the fleet's single broker runs in the kind cluster (warehouse-infra),
 # reachable at localhost:9092. docker-compose.kafka.yml is retired fleet-wide
