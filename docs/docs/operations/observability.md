@@ -70,8 +70,8 @@ emits no HTTP metrics.
 | Span name | Kind | Where | Notable attributes |
 | --- | --- | --- | --- |
 | `<route pattern>` such as `/orders/{id}` | server | otelchi on the `cmd/order`, `cmd/order-reports` and `cmd/mcp` routers | `http.route`, HTTP request semconv |
-| `kafka.publish warehouse.order-management.events` | producer | `Publisher.Publish`, the **direct** path (`EVENT_PUBLISHER=kafka` without `DATABASE_URL`) | `messaging.system=kafka`, `messaging.destination.name`, `messaging.operation.name=publish`, `messaging.message.id`, `cloudevents.event_type` |
-| `kafka.publish warehouse.order-management.analytics` | producer | `AnalyticsPublisher.Publish`, direct path | same |
+| `kafka.publish warehouse.order-management.events` | producer | `RelaySink.Send`, the **outbox relay path** — every `EVENT_PUBLISHER=kafka` publish goes through the outbox (ADR 0022, ADR 0055); one span per drained message, parent restored from the trace headers stored on the row at encode time (ADR 0057). `Publisher.Publish` emits the identical span on the direct path, which no runtime configuration selects | `messaging.system=kafka`, `messaging.destination.name`, `messaging.operation.name=publish`, `messaging.message.id` (the CloudEvents `id`), `cloudevents.event_type` |
+| `kafka.publish warehouse.order-management.analytics` | producer | `RelaySink.Send`, same relay path; `AnalyticsPublisher.Publish` emits the identical span on the direct path | same, without `messaging.message.id` |
 | `kafka.consume warehouse.fulfillment.events` | consumer | re-promise consumer | parent extracted from the message headers; `messaging.message.id`, `cloudevents.event_type`, `cloudevents.event_source` |
 | `kafka.consume warehouse.warehouse-planning.events` | consumer | planned-capacity consumer | same shape |
 | `kafka.consume warehouse.product-master.events` | consumer | product-classification consumer | same shape |
@@ -80,16 +80,20 @@ emits no HTTP metrics.
 | `kafka.consume warehouse.order-management.analytics` | consumer | analytics consumer in `cmd/order-projector` | parent extracted from the headers; `messaging.system`, `messaging.destination.name`, `messaging.operation.name=process` |
 | `mcp.tool get_order`, `mcp.tool get_promise_health` | internal | `cmd/mcp`, `internal/adapters/inbound/mcp/tools.go` | `mcp.tool.name`; status `Error` with the message when the tool fails |
 
-With the transactional outbox there is **no publish span**. The encoder
-injects the trace context of the request that wrote the outbox row into
-the stored headers, and the relay sends those headers unchanged. A
-consumer's span is therefore parented on the original HTTP request, not
+With the transactional outbox the relay emits **one publish span per drained
+message** (`RelaySink.Send`, ADR 0057), parented on the trace context the
+encoder stored in the row's headers — the request that wrote the outbox
+row. The relay sends those headers unchanged and never injects its own
+span, so a consumer's span is parented on the original HTTP request, not
 on the relay pass. The trace context lives in `outbox_events.headers`
 (`traceparent`, `tracestate` when present, next to `content-type`); a row
-written without an active span relays without a `traceparent`. This is the
-fleet's D27 reference (ADR 0041), pinned end to end against real Postgres
-and Kafka by `TestOutboxTrace_TraceparentCrossesTheOutboxToKafka` and
-`TestOutboxTrace_RowWithoutTraceHeadersRelaysUnchanged`.
+written without an active span relays without a `traceparent`, and its
+publish span is a root span. This is the fleet's D27 reference (ADR 0041),
+pinned end to end against real Postgres and Kafka by
+`TestOutboxTrace_TraceparentCrossesTheOutboxToKafka` and
+`TestOutboxTrace_RowWithoutTraceHeadersRelaysUnchanged`; the relay span
+itself is pinned by `TestRelaySink_EmitsProducerSpan` and
+`TestRelaySink_ProducerSpanParent`.
 
 Postgres, the inventory-storage HTTP client and the Kafka replay caches
 (`kafkacatalog`, `kafkacptschedule`, `kafkapathcapacity`) are not

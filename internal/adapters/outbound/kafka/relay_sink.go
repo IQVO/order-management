@@ -5,6 +5,10 @@ import (
 	"fmt"
 
 	kafkago "github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+
+	"github.com/claudioed/order-management/internal/adapters/kafka/cloudevents"
 )
 
 // RelaySink is the outbox relay's Sink: it wraps a *kafkago.Writer with NO
@@ -17,7 +21,7 @@ import (
 // writers keep their fixed topic and never set kafkago.Message.Topic
 // themselves: only this relay-only writer routes per message.
 type RelaySink struct {
-	writer *kafkago.Writer
+	writer Writer
 }
 
 // NewRelaySink builds a RelaySink over a fresh writer addressed at
@@ -33,16 +37,54 @@ func NewRelaySink(brokers ...string) *RelaySink {
 }
 
 // Send writes enc to its own Topic, keyed and headered exactly as it was
-// encoded.
+// encoded, inside ONE producer span per drained message (ADR 0057): the
+// same `kafka.publish <topic>` name, producer kind and messaging
+// attributes the direct publisher of that topic emits.
+//
+// The span's parent is the remote context stored in enc.Headers at encode
+// time — the request that wrote the outbox row — restored with the global
+// propagator's Extract; a row stored without trace context yields a root
+// span. The headers themselves go to the broker verbatim: the relay never
+// injects its own span, so a consumer still parents on the original
+// request (ADR 0022 §4, ADR 0041), not on a later, unrelated relay pass.
 func (s *RelaySink) Send(ctx context.Context, enc Encoded) error {
+	headers := enc.Headers // Extract only reads; the copy keeps that a guarantee
+	ctx, span := otel.Tracer(tracerName).Start(
+		otel.GetTextMapPropagator().Extract(ctx, headerCarrier{headers: &headers}),
+		"kafka.publish "+enc.Topic,
+		producerSpanOptions(enc.Topic, enc.EventType, relayMessageID(enc))...,
+	)
+	defer span.End()
+
 	msg := kafkago.Message{Topic: enc.Topic, Key: enc.Key, Value: enc.Value, Headers: enc.Headers}
 	if err := s.writer.WriteMessages(ctx, msg); err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
 		return fmt.Errorf("kafka: relay send %s to %s: %w", enc.EventType, enc.Topic, err)
 	}
 	return nil
 }
 
+// relayMessageID returns the CloudEvents `id` the relay span carries as
+// messaging.message.id on the integration topic, as Publisher.Publish does;
+// the analytics publisher sets none, so neither does the relay there. A
+// value that does not decode yields no attribute rather than a failed
+// send — the row is written as stored either way.
+func relayMessageID(enc Encoded) string {
+	if enc.Topic != Topic {
+		return ""
+	}
+	event, err := cloudevents.Decode(enc.Value)
+	if err != nil {
+		return ""
+	}
+	return event.ID()
+}
+
 // Close releases the underlying writer.
 func (s *RelaySink) Close() error {
-	return s.writer.Close()
+	if w, ok := s.writer.(*kafkago.Writer); ok {
+		return w.Close()
+	}
+	return nil
 }

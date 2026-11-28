@@ -27,8 +27,6 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
-	"go.opentelemetry.io/otel/trace"
 
 	"github.com/claudioed/order-management/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/order-management/internal/domain/shared"
@@ -358,16 +356,7 @@ func (p *Publisher) Publish(ctx context.Context, event shared.DomainEvent) error
 		return nil
 	}
 
-	ctx, span := otel.Tracer(tracerName).Start(ctx, spanName,
-		trace.WithSpanKind(trace.SpanKindProducer),
-		trace.WithAttributes(
-			semconv.MessagingSystemKafka,
-			semconv.MessagingDestinationName(Topic),
-			semconv.MessagingOperationName("publish"),
-			semconv.MessagingMessageID(enc.id),
-			semconv.CloudEventsEventType(enc.ceTyp),
-		),
-	)
+	ctx, span := otel.Tracer(tracerName).Start(ctx, spanName, producerSpanOptions(Topic, enc.ceTyp, enc.id)...)
 	defer span.End()
 
 	// Inject after starting the span so the headers carry *this* span as the

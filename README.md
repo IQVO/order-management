@@ -378,7 +378,7 @@ Run the writer and reader locally against the local Kafka and an analytical
 database:
 
 ```bash
-# The fleet's Kafka broker runs in the kind cluster (localhost:9092);
+# The fleet's Kafka broker runs in the k3s cluster (localhost:9092);
 # see the Kafka integration section. KAFKA_BROKERS has no default: the
 # projector refuses to boot without it, naming the variable (ADR 0056).
 
@@ -702,7 +702,7 @@ only to this service's own REST API and is never part of `make check`.
 cd web && npm install && npm run dev     # http://localhost:5181
 ```
 
-**Deployed to the kind cluster**, it is built into a static bundle and served
+**Deployed to the k3s cluster**, it is built into a static bundle and served
 by its own `nginx-unprivileged` pod:
 
 ```bash

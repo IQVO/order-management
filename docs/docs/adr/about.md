@@ -81,7 +81,7 @@ Typos, broken links and formatting are of course fair game.
 | [0019](./0019-promise-kpis-on-order-funnel.md) | Promise KPIs on the Order Funnel data product (ADR 0014 §6, order-management half) | Accepted; amended 2026-10 (Network basis bucket) |
 | [0020](./0020-network-originated-demand-hold-and-deadline-feasibility.md) | Network-originated demand — release-on-allocation, deadline feasibility, and the Network promise basis | Accepted |
 | [0021](./0021-multi-path-attribute-driven-routing.md) | Multi-path attribute-driven routing — closes ADR-0013's original deferral | Accepted; candidate set amended by 0042 |
-| [0022](./0022-transactional-outbox.md) | Transactional outbox for order-management's dual-topic event publishing | Accepted; in-memory and pool-less dev configuration superseded by ADR 0055 |
+| [0022](./0022-transactional-outbox.md) | Transactional outbox for order-management's dual-topic event publishing | Accepted; in-memory and pool-less dev configuration superseded by ADR 0055; §4's publish-span claim amended by ADR 0057 |
 | [0023](./0023-idempotency-key-middleware.md) | Transactional Idempotency-Key middleware for POST /orders | Accepted |
 | [0024](./0024-optimistic-concurrency-version-column.md) | Optimistic concurrency (version column) for the Order aggregate | Accepted |
 | [0025](./0025-resilience-circuit-breakers-retry-dlq-shutdown.md) | Resilience — circuit breakers, retry, DLQ, graceful shutdown | Accepted; product-classification breaker and retry superseded by ADR 0036 |
@@ -116,6 +116,7 @@ Typos, broken links and formatting are of course fair game.
 | [0054](./0054-idempotency-replay-classes.md) | Every problem type has an idempotency replay class; a retryable refusal is not stored | Accepted; narrows 0023 §7 and 0048's replay sentence |
 | [0055](./0055-postgres-and-kafka-are-the-only-runtime.md) | Postgres and Kafka are the only runtime | Accepted; extended by ADR 0056 |
 | [0056](./0056-the-projector-dials-only-configured-brokers.md) | The projector dials only configured brokers | Accepted; extends 0055 |
+| [0057](./0057-the-outbox-relay-emits-the-producer-span.md) | The outbox relay emits the producer span: one `kafka.publish <topic>` span per drained message, parented on the stored trace headers | Accepted; amends 0022 §4's observable-behaviour claim |
 
 Each of these reconstructs a decision that is actually visible in this
 repository's `CLAUDE.md` and code — none is a generic placeholder.
