@@ -176,18 +176,33 @@ jobs:
       - name: Run BDD (godog/Gherkin) acceptance tests
         run: go test ./... -run TestFeatures -v
 
-  # Property-based contract testing: boots the service with its in-memory
-  # adapters and generates valid AND invalid requests for every operation
-  # in apis/openapi.yaml, asserting response conformance (status codes,
-  # content types, response schemas; positive data accepted, negative data
-  # rejected). Catches spec/implementation drift the example-based suites
-  # (unit, httptest, BDD) cannot see. Same invocation as `make contract`.
+  # Property-based contract testing: boots the service on real Postgres
+  # (ADR 0055: no in-memory mode, DATABASE_URL is mandatory) and generates
+  # valid AND invalid requests for every operation in apis/openapi.yaml,
+  # asserting response conformance (status codes, content types, response
+  # schemas, positive data accepted, negative data rejected). Catches
+  # spec/implementation drift the example-based suites (unit, httptest,
+  # BDD) cannot see — including failures only the real adapters can see.
+  # Same invocation as `make contract`.
   # ============================================================
   # CLASSIFICATION: CONTRACT TESTING (OpenAPI / Schemathesis)
   # ============================================================
   contract:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: order
+          POSTGRES_PASSWORD: order
+          POSTGRES_DB: order_management
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U order"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -199,6 +214,8 @@ jobs:
       - name: Install Schemathesis (pinned)
         run: python3 -m pip install --require-hashes -r .github/requirements/schemathesis.txt
       - name: Contract tests (Schemathesis over apis/openapi.yaml)
+        env:
+          DATABASE_URL: "postgres://order:***@localhost:5432/order_management?sslmode=disable"
         run: ./scripts/contract-test.sh
 
   # Consumer contract drift gate: every producer contract copy pinned in
