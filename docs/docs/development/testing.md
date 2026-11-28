@@ -15,7 +15,7 @@ re-measured on 2026-11-15, after the documentation-derived scenarios.
 ```mermaid
 flowchart TB
   M["Mutation (gremlins)<br/>internal/domain/order on every push<br/>internal/domain weekly"]
-  C["Contract (Schemathesis)<br/>apis/openapi.yaml vs a live in-memory cmd/order"]
+  C["Contract (Schemathesis)<br/>apis/openapi.yaml vs a live cmd/order on real Postgres (ADR 0055)"]
   E["MCP evals E1-E3<br/>13 Gherkin scenarios + conformance + governance"]
   B["BDD (godog)<br/>23 feature files, 181 scenario definitions, 212 executed"]
   I["Integration (Testcontainers)<br/>28 files, 63 tests, 12 packages"]
@@ -167,7 +167,7 @@ filter.
 
 ## Contract tests (Schemathesis)
 
-`scripts/contract-test.sh` builds `cmd/order`, starts it in memory on
+`scripts/contract-test.sh` builds `cmd/order`, starts it on a real Postgres (`DATABASE_URL` is mandatory, ADR 0055) on
 `127.0.0.1:${CONTRACT_PORT:-18084}` with
 `PLANNED_CAPACITY_CONSUMER_GROUP=contract-test-planned-capacity` and
 `PLANNED_CAPACITY_SITE_ID=SIM1` (so `GET /planned-capacity` exists), waits
