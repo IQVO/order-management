@@ -175,7 +175,7 @@ Source: `cmd/order/main.go`, `cmd/mcp/main.go`, `cmd/order-projector/main.go`, `
 | --- | --- | --- |
 | OLTP Postgres (`DATABASE_URL`) | `orders`, `order_lines` (0001), `order_promise_groups` (0003), `repromise_processed_events` (0004), `outbox_events` (0007, which also drops 0001's `events`), `idempotency_keys` (0008), `orders.version` column (0009), `planned_capacity_windows`, `planned_capacity_processed_events` (0010), `product_classification_copy`, `product_classification_processed_events` (0011), `release_confirmations`, `release_confirmation_processed_events` (0012; empty while `RELEASE_CONFIRMATION_MODE=off`), `orders.fulfillment_site_id` column (0013), `shipment_processed_events` (0014; empty while `OUTBOUND_SHIPPING_CONSUMER_MODE=off`) | `cmd/order` and `cmd/mcp` both apply `migrations/` at boot |
 | Analytical Postgres (`ANALYTICS_DATABASE_URL`) | `analytics_processed_events`, `analytics_consumed_events`, `funnel_rollup` (`analytics/0001`), `repromise_rollup` (`analytics/0002`) | `cmd/order-projector` applies `migrations/analytics/` and is the only writer |
-| In-memory | the same repositories in `outbound/memory` and `outbound/productclassificationcopy` | used when `DATABASE_URL` is unset; lost on restart |
+| In-memory test doubles | the same repositories in `outbound/memory` and `outbound/productclassificationcopy` | `*_test.go` files only — no binary uses them; there is no in-memory runtime (ADR 0055) |
 | Per-process caches | process-path catalogue, CPT schedule, path capacity | rebuilt from Kafka on every boot when `PATH_CATALOGUE_SOURCE=kafka` |
 
 ## Ports
