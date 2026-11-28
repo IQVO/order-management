@@ -9,7 +9,7 @@ import { federation } from "@module-federation/vite";
 // own vite.config.ts/App.tsx, which lazy-imports "order_mgmt_mfe/App" -- this
 // repo must match that exactly, not choose its own.
 //
-// `base` is the deployment-time asset namespace. In the kind cluster this
+// `base` is the deployment-time asset namespace. In the k3s cluster this
 // remote is served by its own nginx pod behind the Nginx web gateway at
 // http://localhost/mfes/order-management/, so every hashed chunk and the
 // federation remoteEntry.js must resolve under that prefix -- otherwise a

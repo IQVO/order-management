@@ -54,7 +54,7 @@ Source: `cmd/order/*.go`, `internal/adapters/inbound/kafka/*.go`, `internal/adap
 
 ## Inbound: callers of this service
 
-All REST and MCP endpoints are unauthenticated. In the kind cluster the
+All REST and MCP endpoints are unauthenticated. In the k3s cluster the
 REST API is behind Kong at `/api/order-management` (prefix stripped).
 
 | Caller | Protocol | Contract | Failure behaviour on this side |

@@ -455,7 +455,7 @@ analytics:
 
 # --- frontend (order_mgmt_mfe Module Federation remote) ---
 # The operator SPA remote, built from web/ and served by its own
-# nginx-unprivileged pod. In the kind cluster it is reached through
+# nginx-unprivileged pod. In the k3s cluster it is reached through
 # warehouse-infra's Nginx web gateway at http://localhost/mfes/order-management/
 # -- never through Kong, which serves APIs only and must never handle HTML,
 # JavaScript, CSS, fonts or images.
