@@ -134,6 +134,6 @@ func openPostgres(ctx context.Context, databaseURL, migrationsDatabaseURL, migra
 // adapter (ADR 0014 §5 / ADR 0018): always Postgres — the pool
 // buildRepoAdapters opened against the mandatory DATABASE_URL (migration
 // 0004 already ran as part of that same RunMigrations call).
-func buildRepromiseProcessedEvents(pool *pgxpool.Pool, logger *slog.Logger) ports.RepromiseProcessedEvents {
+func buildRepromiseProcessedEvents(pool *pgxpool.Pool) ports.RepromiseProcessedEvents {
 	return postgres.NewRepromiseProcessedEventsRepo(pool)
 }

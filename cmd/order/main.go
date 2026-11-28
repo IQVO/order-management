@@ -49,18 +49,11 @@ func run() error {
 
 	ctx := context.Background()
 
-	// ADR 0055: Postgres (and Kafka where dialed) is the only runtime.
-	// DATABASE_URL is validated BEFORE telemetry, the listener or any
-	// dial, and the error names the variable, so a misconfigured
-	// deployment fails fast at boot instead of coming up "healthy" on
-	// test doubles.
-	db := dbConfigFromEnv()
-	if strings.TrimSpace(db.url) == "" {
-		return errNoDatabaseURL
-	}
-	eventPublisher := getenv("EVENT_PUBLISHER", "log")
-	if strings.EqualFold(strings.TrimSpace(eventPublisher), "kafka") && len(splitBrokers(os.Getenv("KAFKA_BROKERS"))) == 0 {
-		return errKafkaPublisherNeedsBrokers
+	// ADR 0055: validate the runtime configuration BEFORE telemetry, the
+	// listener or any dial; every problem is an error naming its variable.
+	db, eventPublisher, err := validateBootEnv()
+	if err != nil {
+		return err
 	}
 
 	// ADR 0045: every Kafka consumer goroutine reports an unexpected stop
@@ -78,25 +71,9 @@ func run() error {
 		return err
 	}
 
-	httpAddr := getenv("HTTP_ADDR", ":8080")
-
-	// ADR 0036: validate PRODUCT_CLASSIFICATION_* before anything else is
-	// built, so a stale PRODUCT_CLASSIFICATION_MODE=http fails boot first.
-	classificationCfg, err := classificationConfigFromEnv()
-	if err != nil {
-		return err
-	}
-
-	// ADR 0043: validate RELEASE_CONFIRMATION_* before anything else is built,
-	// so kafka mode without its prerequisites fails boot first.
-	releaseConfirmationCfg, err := releaseConfirmationConfigFromEnv(logger)
-	if err != nil {
-		return err
-	}
-
-	// ADR 0051: validate OUTBOUND_SHIPPING_* before anything else is
-	// built, so kafka mode without its prerequisites fails boot first.
-	outboundShippingCfg, err := outboundShippingConfigFromEnv()
+	// ADR 0036/0043/0051: validate every feature's configuration before
+	// anything else is built, so a bad mode fails boot first.
+	classificationCfg, releaseConfirmationCfg, outboundShippingCfg, err := validateFeatureConfigs(logger)
 	if err != nil {
 		return err
 	}
@@ -107,7 +84,7 @@ func run() error {
 	}
 	defer closeAdapters()
 
-	repromiseProcessed := buildRepromiseProcessedEvents(dbPool, logger)
+	repromiseProcessed := buildRepromiseProcessedEvents(dbPool)
 
 	// readiness gates GET /readyz (ADR-0025); see drainUnderShutdown.
 	readiness := &inboundhttp.Readiness{}
@@ -155,7 +132,45 @@ func run() error {
 
 	httpServer := buildHTTPServer(server, serviceName, logger)
 
-	return serveAndShutdown(logger, httpAddr, httpServer, repromiseConsumer, repromiseConsumerCtx, cancelRepromiseConsumer, readiness, relay, deaths)
+	return serveAndShutdown(logger, getenv("HTTP_ADDR", ":8080"), httpServer, repromiseConsumer, repromiseConsumerCtx, cancelRepromiseConsumer, readiness, relay, deaths)
+}
+
+// validateFeatureConfigs validates the PRODUCT_CLASSIFICATION_*
+// (ADR 0036), RELEASE_CONFIRMATION_* (ADR 0043) and OUTBOUND_SHIPPING_*
+// (ADR 0051) settings before any adapter is built, so a bad mode fails
+// boot first.
+func validateFeatureConfigs(logger *slog.Logger) (classificationConfig, releaseConfirmationConfig, outboundShippingConfig, error) {
+	classificationCfg, err := classificationConfigFromEnv()
+	if err != nil {
+		return classificationConfig{}, releaseConfirmationConfig{}, outboundShippingConfig{}, err
+	}
+	releaseConfirmationCfg, err := releaseConfirmationConfigFromEnv(logger)
+	if err != nil {
+		return classificationConfig{}, releaseConfirmationConfig{}, outboundShippingConfig{}, err
+	}
+	outboundShippingCfg, err := outboundShippingConfigFromEnv()
+	if err != nil {
+		return classificationConfig{}, releaseConfirmationConfig{}, outboundShippingConfig{}, err
+	}
+	return classificationCfg, releaseConfirmationCfg, outboundShippingCfg, nil
+}
+
+// validateBootEnv enforces the ADR 0055 runtime: Postgres is the only
+// persistence (DATABASE_URL mandatory, no in-memory mode) and a Kafka
+// publisher needs a real broker list (no localhost default). It runs
+// BEFORE telemetry, the listener or any dial, and every problem is an
+// error naming its variable, so a misconfigured deployment fails fast at
+// boot instead of coming up "healthy" on test doubles.
+func validateBootEnv() (dbConfig, string, error) {
+	db := dbConfigFromEnv()
+	if strings.TrimSpace(db.url) == "" {
+		return dbConfig{}, "", errNoDatabaseURL
+	}
+	eventPublisher := getenv("EVENT_PUBLISHER", "log")
+	if strings.EqualFold(strings.TrimSpace(eventPublisher), "kafka") && len(splitBrokers(os.Getenv("KAFKA_BROKERS"))) == 0 {
+		return dbConfig{}, "", errKafkaPublisherNeedsBrokers
+	}
+	return db, eventPublisher, nil
 }
 
 // setupServiceTelemetry wires OTel before any adapter is built, so every
