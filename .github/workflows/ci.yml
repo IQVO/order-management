@@ -215,7 +215,7 @@ jobs:
         run: python3 -m pip install --require-hashes -r .github/requirements/schemathesis.txt
       - name: Contract tests (Schemathesis over apis/openapi.yaml)
         env:
-          DATABASE_URL: "postgres://order:***@localhost:5432/order_management?sslmode=disable"
+          DATABASE_URL: "postgres://order:order@localhost:5432/order_management?sslmode=disable"
         run: ./scripts/contract-test.sh
 
   # Consumer contract drift gate: every producer contract copy pinned in

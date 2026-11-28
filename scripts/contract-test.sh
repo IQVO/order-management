@@ -32,7 +32,7 @@ if [ -z "${DATABASE_URL:-}" ]; then
   echo "  docker run -d --rm --name om-contract-pg -p 18099:5432 \\"
   echo "    -e POSTGRES_USER=order -e POSTGRES_PASSWORD=order \\"
   echo "    -e POSTGRES_DB=order_management postgres:16"
-  echo "  export DATABASE_URL='postgres://order:***@localhost:18099/order_management?sslmode=disable'"
+  echo "  export DATABASE_URL='postgres://order:order@localhost:18099/order_management?sslmode=disable'"
   exit 1
 fi
 
