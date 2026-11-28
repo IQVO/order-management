@@ -1,0 +1,66 @@
+{
+  "supportedInterfaces": [
+    {
+      "url": "http://order-management-a2a.warehouse-systems.svc.cluster.local:8093/",
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "1.0"
+    }
+  ],
+  "capabilities": {
+    "pushNotifications": false,
+    "streaming": false
+  },
+  "defaultInputModes": [
+    "application/json",
+    "text/plain"
+  ],
+  "defaultOutputModes": [
+    "application/json",
+    "text/plain"
+  ],
+  "description": "Order Management agent for the Warehouse Execution System, the system of record for customer orders. READ-ONLY: it answers where one order stands (status, promise date and every line's SKU, quantity, allocation and release progress) and how healthy the delivery promises have been over a time window (capability vs lead-time vs network promise basis, re-promise and split-shipment rates, promise-to-cutoff gap). It never places, cancels, allocates or releases an order.",
+  "name": "order-management",
+  "provider": {
+    "organization": "IQVO",
+    "url": "https://github.com/IQVO/order-management"
+  },
+  "skills": [
+    {
+      "description": "Current state of one order by id: status, allow-partial-shipment flag, promise date and every line's SKU, quantity, process path, gift-wrap, status and reservation id (present only once the line is allocated). Use it for allocation, backorder, release or cancellation progress. An unknown id is answered as a 404 problem.",
+      "examples": [
+        "{\"skill\":\"order_status\",\"arguments\":{\"orderId\":\"ORD-1\"}}"
+      ],
+      "id": "order_status",
+      "inputModes": [
+        "application/json"
+      ],
+      "name": "Where does an order stand",
+      "tags": [
+        "orders",
+        "status",
+        "read",
+        "authority:L1"
+      ]
+    },
+    {
+      "description": "Promise-health KPIs for a time window [from, to) (RFC3339) and an optional exact-match pathId, from the Order Funnel & Allocation Health data product: promise basis distribution (capability-derived CPT window, LeadTimePolicy fallback, or an external network deadline), re-promise rate (fleet-wide, NOT path-scoped: a pathId filter zeroes it), split-shipment rate and the mean promise-to-cutoff gap in seconds. Does NOT include on-time-to-CPT, which lives in fulfillment-execution's own analytics. The data product is eventually consistent.",
+      "examples": [
+        "{\"skill\":\"promise_health\",\"arguments\":{\"from\":\"2026-10-01T00:00:00Z\",\"to\":\"2026-10-08T00:00:00Z\"}}",
+        "{\"skill\":\"promise_health\",\"arguments\":{\"from\":\"2026-10-01T00:00:00Z\",\"to\":\"2026-10-08T00:00:00Z\",\"pathId\":\"pick\"}}"
+      ],
+      "id": "promise_health",
+      "inputModes": [
+        "application/json"
+      ],
+      "name": "How healthy are our delivery promises",
+      "tags": [
+        "orders",
+        "promise",
+        "analytics",
+        "read",
+        "authority:L1"
+      ]
+    }
+  ],
+  "version": "02c4078-arm64"
+}
