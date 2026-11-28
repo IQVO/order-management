@@ -16,7 +16,7 @@ description: Prerequisites, make targets, running cmd/order on Postgres (mandato
 | golangci-lint | v2.13.1 | `make lint`, `make check` |
 | lefthook | 1.7.0 or later | optional git hooks (`lefthook install`) |
 | Node.js | 20+ for `docs/`, 22 for `web/` | the docs site and the MFE |
-| The kind cluster from warehouse-infra | | only to talk to the fleet Kafka broker and the sibling services |
+| The k3s cluster from warehouse-infra | | only to talk to the fleet Kafka broker and the sibling services |
 
 ## Make targets
 
@@ -72,7 +72,7 @@ succeeds: new orders stay `Received` with `Pending` lines.
 
 ## Option B — with Kafka and the sibling services
 
-The fleet runs **one** Kafka broker, inside the kind cluster, reachable
+The fleet runs **one** Kafka broker, inside the k3s cluster, reachable
 from the host at `localhost:9092`. Bring the cluster up with
 warehouse-infra, then:
 
@@ -105,7 +105,7 @@ go run ./cmd/order
   the [runbook](/docs/operations/runbook)).
 - The fleet has no docker-compose broker: `docker-compose.kafka.yml` was
   removed from this repository (it bound `localhost:9092`, the same port
-  as the kind cluster's broker). Use the cluster's broker.
+  as the k3s cluster's broker). Use the cluster's broker.
 - `INVENTORY_STORAGE_BASE_URL` above goes through Kong; any URL that
   reaches inventory-storage works.
 

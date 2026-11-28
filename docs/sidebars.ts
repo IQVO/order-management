@@ -163,6 +163,7 @@ const sidebars: SidebarsConfig = {
         'adr/0054-idempotency-replay-classes',
         'adr/0055-postgres-and-kafka-are-the-only-runtime',
         'adr/0056-the-projector-dials-only-configured-brokers',
+        'adr/0057-the-outbox-relay-emits-the-producer-span',
       ],
     },
   ],

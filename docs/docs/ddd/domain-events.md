@@ -39,8 +39,7 @@ parsed only by `internal/adapters/kafka/cloudevents`:
 | Configuration | Publisher | Delivery |
 | --- | --- | --- |
 | `EVENT_PUBLISHER=log` (default) | `events.LogPublisher` | JSON log line only |
-| `kafka` with `DATABASE_URL` | `postgres.OutboxPublisher` + `postgres.OutboxRelay` | one `outbox_events` row per (event x topic) in the same transaction as the `Order` save, drained to Kafka by the relay ([ADR 0022](/docs/adr/0022-transactional-outbox)) |
-| `kafka` without `DATABASE_URL` | `kafka.FanOutPublisher` | written directly to both topics |
+| `kafka` | `postgres.OutboxPublisher` + `postgres.OutboxRelay` | one `outbox_events` row per (event x topic) in the same transaction as the `Order` save, drained to Kafka by the relay ([ADR 0022](/docs/adr/0022-transactional-outbox)) |
 
 Two encoders decide what goes where: `kafka.Publisher` (integration topic)
 accepts only `OrderAllocated`, `OrderPartiallyAllocated`,
