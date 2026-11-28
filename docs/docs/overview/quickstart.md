@@ -133,41 +133,43 @@ curl -s localhost:8080/readyz
 **Receive an order.** `allowPartialShipment` defaults to `false`
 (ship-complete) and `releaseOnAllocation` to `true`. There is no `pathId`
 in the request: `PathSelectionPolicy` picks it (the default `pick` without
-a catalogue). Add `-H "Idempotency-Key: $(uuidgen)"` when the service has
-a database.
+a catalogue). The `Idempotency-Key` header is mandatory (ADR 0023, ADR
+0048) — there is no in-memory mode, so the middleware is always on (ADR 0055).
 
 ```bash
 curl -s -i -X POST localhost:8080/orders \
   -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $(uuidgen)" \
   -d '{"allowPartialShipment":false,
        "lines":[{"sku":"SKU-1","quantity":2},
                 {"sku":"SKU-2","quantity":1,"giftWrap":true}]}'
 # HTTP/1.1 201 Created
-# Location: /orders/ord-1
-# {"id":"ord-1","status":"Received","allowPartialShipment":false,"releaseOnAllocation":true,
+# Location: /orders/ord-<uuid>
+# {"id":"ord-<uuid>","status":"Received","allowPartialShipment":false,"releaseOnAllocation":true,
 #  "lines":[{"lineNo":1,"sku":"SKU-1","quantity":2,"pathId":"pick","giftWrap":false,"status":"Pending"},
 #           {"lineNo":2,"sku":"SKU-2","quantity":1,"pathId":"pick","giftWrap":true,"status":"Pending"}]}
 ```
 
-In memory the ids are `ord-1`, `ord-2`, …. With inventory-storage in
-`http` mode and stock available, the same call allocates and releases the
-lines in the same request and answers with `"status":"Released"`, a
-`promiseDate` and a `reservationId` per line.
+The id is `ord-` plus a UUID minted by the Postgres repository (`ord-1`,
+`ord-2`, … is only the in-memory test double's sequence, which no binary
+uses). With inventory-storage in `http` mode and stock available, the same
+call allocates and releases the lines in the same request and answers with
+`"status":"Released"`, a `promiseDate` and a `reservationId` per line.
 
 **Read it back, and try the commands:**
 
 ```bash
-curl -s localhost:8080/orders/ord-1
+curl -s localhost:8080/orders/ord-<uuid>
 # 200, same body as above
 
-curl -s -X POST localhost:8080/orders/ord-1/allocation-retries
+curl -s -X POST localhost:8080/orders/ord-<uuid>/allocation-retries
 # 409 {"type":"https://errors.order-management.warehouse-systems.dev/no-backordered-lines",
 #      "title":"Order has no backordered lines to retry","status":409,...}
 
-curl -s -X POST localhost:8080/orders/ord-1/releases
+curl -s -X POST localhost:8080/orders/ord-<uuid>/releases
 # 409 {"type":".../order-not-held","title":"Order was not held at intake and has nothing to release on demand",...}
 
-curl -s -i -X DELETE localhost:8080/orders/ord-1
+curl -s -i -X DELETE localhost:8080/orders/ord-<uuid>
 # HTTP/1.1 204 No Content     (the order is now Cancelled; nothing was released)
 ```
 

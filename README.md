@@ -235,8 +235,8 @@ Release no longer calls any Supplier synchronously — see
 | `PRODUCT_CLASSIFICATION_MODE` | `permissive` | `kafka` or `permissive` — where path-selection eligibility gets a SKU's handling tags (ADR 0016/0036). `kafka` keeps a local copy of product-master's `ProductClassified` events; `permissive` treats every SKU as unclassified. Both fail open for an unknown SKU. `http` was removed and **fails boot** (ADR 0036). |
 | `PRODUCT_CLASSIFICATION_CONSUMER_GROUP` | *(unset)* | Stable consumer group of the classification copy's consumer on `warehouse.product-master.events`; **required** when `PRODUCT_CLASSIFICATION_MODE=kafka` (ADR 0036). |
 | `PATH_CATALOGUE_SOURCE` | `none` | `kafka` enables the process-path catalogue, CPT-schedule and path-capacity caches that drive the capability-derived promise (ADR 0013–0015); `none` ⇒ lead-time promise only. |
-| `EVENT_PUBLISHER` | `log` | `log` (default, structured-log publisher) or `kafka` — forwards `OrderAllocated`/`OrderPartiallyAllocated`/`OrderRepromised` to the integration topic **and** fans every domain event out to the analytics topic (ADR 0006). With `DATABASE_URL` set, `kafka` goes through the transactional outbox (`outbox_events` + in-process relay, ADR 0022); without it, events are written to Kafka directly. |
-| `KAFKA_BROKERS` | `localhost:9092` for the publishers; unset disables the consumers | Comma-separated broker addresses. When set, `cmd/order` also runs the re-promise consumer (ADR 0018) and, if enabled, the planned-capacity consumer (ADR 0031) and the release-confirmation consumer (ADR 0043); required by `PRODUCT_CLASSIFICATION_MODE=kafka` (ADR 0036) and `RELEASE_CONFIRMATION_MODE=kafka`. |
+| `EVENT_PUBLISHER` | `log` | `log` (default, structured-log publisher; needs no broker) or `kafka` — forwards `OrderAllocated`/`OrderPartiallyAllocated`/`OrderRepromised` to the integration topic **and** fans every domain event out to the analytics topic (ADR 0006). `kafka` always goes through the transactional outbox (`outbox_events` + in-process relay, ADR 0022) and **requires `KAFKA_BROKERS`**: a boot without it fails naming both variables before any dial (ADR 0055). There is no outbox-less direct publish path. |
+| `KAFKA_BROKERS` | *(unset — no default broker list)* | Comma-separated broker addresses; there is no default broker list. **Required** with `EVENT_PUBLISHER=kafka` (ADR 0055) and by `cmd/order-projector` (ADR 0056): a boot without it fails naming the variable before any dial. When unset, the re-promise consumer does not run (a WARN at boot); when set, `cmd/order` runs it (ADR 0018) and, if enabled, the planned-capacity consumer (ADR 0031) and the release-confirmation consumer (ADR 0043); also required by `PRODUCT_CLASSIFICATION_MODE=kafka` (ADR 0036) and `RELEASE_CONFIRMATION_MODE=kafka`. |
 | `OUTBOX_RELAY_INTERVAL` | `1s` | Outbox relay poll interval (ADR 0022). |
 | `HOUSEKEEPING_INTERVAL` | `1h` | Sweeper period; `0` disables it (ADR 0032). It also paces the release-confirmation timeout sweep (ADR 0043): with the default a line is flagged up to 1h15m after release, so set about `5m` when `RELEASE_CONFIRMATION_MODE=kafka`. |
 | `IDEMPOTENCY_KEY_TTL` | `24h` | Age after which `idempotency_keys` rows are swept (ADR 0032). |
@@ -295,10 +295,11 @@ subscriber) consumes independently:
   }
   ```
 
-- **Opt-in, off by default.** Set `EVENT_PUBLISHER=kafka` (and, if not
-  `localhost:9092`, `KAFKA_BROKERS`) to publish for real; the default
-  `log` publisher requires no broker at all, so `go test ./...` and local
-  runs are unaffected either way.
+- **Opt-in, off by default.** Set `EVENT_PUBLISHER=kafka` **and**
+  `KAFKA_BROKERS` to publish for real: there is no default broker list,
+  and a boot with `EVENT_PUBLISHER=kafka` but no brokers fails naming both
+  variables (ADR 0055); the default `log` publisher requires no broker at
+  all, so `go test ./...` and local runs are unaffected either way.
 - **Local broker:** the fleet runs one Kafka broker inside the kind
   cluster, reachable from the host at `localhost:9092` (bring it up with
   warehouse-infra). The repo-local `docker-compose.kafka.yml` was retired:
@@ -339,7 +340,7 @@ subscriber) consumes independently:
   never annotates an order, ADR 0052). Poison messages on the stable-group consumers that dead-letter
   (re-promise, planned-capacity, release-confirmation) go to `<topic>.dlq`
   (ADR 0025, ADR 0043).
-- **Transactional outbox.** With `DATABASE_URL` set, every Kafka-bound
+- **Transactional outbox.** With `EVENT_PUBLISHER=kafka`, every Kafka-bound
   event is written to `outbox_events` in the same transaction as the
   `Order` save and drained by an in-process relay
   ([ADR 0022](docs/docs/adr/0022-transactional-outbox.md)); messages are
@@ -378,7 +379,8 @@ database:
 
 ```bash
 # The fleet's Kafka broker runs in the kind cluster (localhost:9092);
-# see the Kafka integration section.
+# see the Kafka integration section. KAFKA_BROKERS has no default: the
+# projector refuses to boot without it, naming the variable (ADR 0056).
 
 export ANALYTICS_DATABASE_URL='postgres://order:***@localhost:5434/order_analytics?sslmode=disable'
 export KAFKA_BROKERS=localhost:9092
@@ -471,7 +473,7 @@ idempotent by method. `GET /planned-capacity` is a bounded read model
 
 | Method | Path | Use case |
 | --- | --- | --- |
-| `POST` | `/orders` | ReceiveOrder — allocates and releases automatically. Idempotent: with `DATABASE_URL` set it requires an `Idempotency-Key` request header (ADR 0023, ADR 0048); a request without one gets `400`. |
+| `POST` | `/orders` | ReceiveOrder — allocates and releases automatically. Idempotent: it requires an `Idempotency-Key` request header (ADR 0023, ADR 0048) — the middleware is always on, since `DATABASE_URL` is mandatory (ADR 0055); a request without one gets `400`. |
 | `GET` | `/orders/{id}` | GetOrder |
 | `POST` | `/orders/{id}/allocation-retries` | RetryAllocation — retries and releases automatically |
 | `POST` | `/orders/{id}/releases` | ReleaseHeldOrder — releases an order received with `releaseOnAllocation: false` (ADR 0020) |
