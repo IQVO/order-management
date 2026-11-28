@@ -114,7 +114,8 @@ Typos, broken links and formatting are of course fair game.
 | [0052](./0052-consume-capacity-plan-superseded.md) | Consume CapacityPlanSuperseded: a superseded plan stops constraining orders | Accepted; extends 0031 §1 and §2 |
 | [0053](./0053-match-planned-capacity-by-plan-site-id.md) | Match planned capacity to an order's site by the plan's site_id | Accepted; amends 0031 §5 and extends §1 |
 | [0054](./0054-idempotency-replay-classes.md) | Every problem type has an idempotency replay class; a retryable refusal is not stored | Accepted; narrows 0023 §7 and 0048's replay sentence |
-| [0055](./0055-postgres-and-kafka-are-the-only-runtime.md) | Postgres and Kafka are the only runtime | Accepted |
+| [0055](./0055-postgres-and-kafka-are-the-only-runtime.md) | Postgres and Kafka are the only runtime | Accepted; extended by ADR 0056 |
+| [0056](./0056-the-projector-dials-only-configured-brokers.md) | The projector dials only configured brokers | Accepted; extends 0055 |
 
 Each of these reconstructs a decision that is actually visible in this
 repository's `CLAUDE.md` and code — none is a generic placeholder.

@@ -50,6 +50,7 @@ integrations are switched off.
 | Pod never becomes Ready; startup probe kills it after 60 s | Boot work (retries plus cache replay) exceeds 60 s. The listener only opens after boot. | Last log line before the kill: `waiting for … to replay` or `retrying`. | Fix the dependency. Raise `startupProbe.failureThreshold` only if boot is legitimately slower. |
 | Requests keep reaching a terminating pod | warehouse-infra overrides `readinessProbe` to `/healthz`, which never flips. | `kubectl get deploy order-management -o yaml` and look at `readinessProbe.httpGet.path`. | Use the chart's `/readyz` default. |
 | `cmd/order-projector` or `cmd/order-reports` exits with `ANALYTICS_DATABASE_URL is required` | Analytics enabled without a DSN. | `analytics.database.*` values or the analytics Secret. | Provide the DSN, or keep `analytics.enabled=false`. |
+| `cmd/order-projector` exits with `order-projector requires KAFKA_BROKERS: there is no default broker list …` | The projector has no broker list: it dials only configured brokers (ADR 0056) and no longer falls back to `localhost:9092`. | The projector container's env; the message names the missing variable. | Provide `KAFKA_BROKERS`. The chart renders it for the projector from `kafka.brokers` whenever `analytics.enabled`; a local run exports it (quickstart). |
 
 ## REST problem types
 
