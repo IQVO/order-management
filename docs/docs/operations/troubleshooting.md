@@ -20,7 +20,7 @@ integrations are switched off.
 
 | Level | Message | Meaning |
 | --- | --- | --- |
-| INFO | `database url not configured; using in-memory adapters` | No `DATABASE_URL`: data is lost on restart, and there is no idempotency middleware, no outbox and no sweeper. |
+| ERROR | `service exited with error` … `DATABASE_URL is required: … (no in-memory mode; ADR 0055)` | The process refuses to boot without `DATABASE_URL` and exits non-zero. |
 | WARN | `inventory-storage client in permissive (no-op) mode; allocation will refuse to run` | `INVENTORY_STORAGE_MODE` is not `http`. |
 | WARN | `product classification lookup in permissive (fail-open) mode; …` | `PRODUCT_CLASSIFICATION_MODE` is not `kafka`. |
 | WARN | `process-path catalogue source not configured; ReceiveOrder will skip path validation, …` | `PATH_CATALOGUE_SOURCE` is not `kafka`; promises use the lead-time fallback. |
@@ -138,5 +138,5 @@ Optimistic concurrency surfaces as `409 concurrent-modification`.
 | Symptom | Cause | Check | Fix |
 | --- | --- | --- | --- |
 | `get_promise_health` always returns zeros | `ANALYTICS_DATABASE_URL` is not set on the MCP container. The chart never renders it. | Startup log `analytics database url not configured; get_promise_health will report empty KPIs`. | Add it through `mcp.extraEnv`. |
-| `get_order` answers `order not found` for an order that exists | The MCP pod has no `DATABASE_URL` and uses an empty in-memory repository. | Startup log `database url not configured; using in-memory adapters`. | Point it at the OLTP database. |
+| `get_order` answers `order not found` for an order that exists | The MCP pod points `DATABASE_URL` at the wrong database (it is mandatory since ADR 0055, so an unset value crashes the pod at boot instead). | Startup log names the DSN it dials. | Point it at the OLTP database. |
 | Session errors after `initialize` | More than one MCP replica: sessions live in process memory and the Service has no affinity. | `kubectl get deploy order-management-mcp`. | Keep one replica. |

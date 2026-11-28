@@ -16,8 +16,8 @@ import (
 
 	inboundkafka "github.com/claudioed/order-management/internal/adapters/inbound/kafka"
 	logpub "github.com/claudioed/order-management/internal/adapters/outbound/events"
-	"github.com/claudioed/order-management/internal/adapters/outbound/memory"
 	"github.com/claudioed/order-management/internal/adapters/outbound/postgres"
+	"github.com/claudioed/order-management/internal/adapters/outbound/system"
 	"github.com/claudioed/order-management/internal/application/usecases"
 	"github.com/claudioed/order-management/internal/domain/order"
 	"github.com/claudioed/order-management/internal/domain/shared"
@@ -184,14 +184,14 @@ func TestOutboundShippingConsumer_RealBrokerAndPostgres_EndToEnd(t *testing.T) {
 
 	publisher := logpub.NewLogPublisher(slog.Default())
 	confirm := &usecases.ConfirmShipment{
-		Orders: orders, Events: publisher, Clock: memory.SystemClock{},
+		Orders: orders, Events: publisher, Clock: system.Clock{},
 		Processed:  postgres.NewShipmentProcessedEventsRepo(pool),
 		UnitOfWork: postgres.NewUnitOfWork(pool),
 	}
 	// 6h fallback vs the stored 24h group: the missed-load recompute has
 	// a genuinely different commitment to move to.
 	repromise := &usecases.RepromiseOrder{
-		Orders: orders, Events: publisher, Clock: memory.SystemClock{},
+		Orders: orders, Events: publisher, Clock: system.Clock{},
 		Promise:    order.PromisePolicy{Fallback: order.NewLeadTimePolicy(6*time.Hour, nil)},
 		Processed:  postgres.NewRepromiseProcessedEventsRepo(pool),
 		UnitOfWork: postgres.NewUnitOfWork(pool),

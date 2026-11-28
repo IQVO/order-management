@@ -49,24 +49,42 @@ func TestBuildRepoAdapters_RetriesTheDatabaseNotJustOnce(t *testing.T) {
 	}
 }
 
-// With no DATABASE_URL the in-memory repo is correct and must cost
-// nothing: no dial, no backoff, no delay to a local run.
-func TestBuildRepoAdapters_NoDatabaseURLUsesMemoryImmediately(t *testing.T) {
+// ADR 0055: with no DATABASE_URL there is no in-memory fallback — the
+// composition root refuses to boot, naming the variable, and it must cost
+// nothing: no dial, no backoff, no delay.
+func TestBuildRepoAdapters_NoDatabaseURLRefusesToBoot(t *testing.T) {
 	start := time.Now()
-	orders, _, pool, _, _, closeFn, err := buildRepoAdapters(context.Background(), "", "", migrationsDirForTest(t), "log", quietLogger())
-	if err != nil {
-		t.Fatalf("buildRepoAdapters: %v", err)
-	}
+	_, _, _, _, _, closeFn, err := buildRepoAdapters(context.Background(), "", "", migrationsDirForTest(t), "log", quietLogger())
 	defer closeFn()
-
-	if orders == nil {
-		t.Fatal("no repository returned")
+	if err == nil {
+		t.Fatal("no DATABASE_URL must fail boot, never fall back to the in-memory repo")
 	}
-	if pool != nil {
-		t.Fatal("no DATABASE_URL must not open a pool")
+	if !strings.Contains(err.Error(), "DATABASE_URL") {
+		t.Fatalf("err = %v, want it to name DATABASE_URL", err)
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("the in-memory path took %v; it must not touch the network", elapsed)
+		t.Fatalf("the refusal took %v; it must not touch the network", elapsed)
+	}
+}
+
+// ADR 0055: Kafka is dialed when the publisher is kafka, and then a broker
+// list is as mandatory as the database — the old localhost:9092 default
+// silently lost every event. The refusal happens BEFORE the database dial,
+// so an unreachable DATABASE_URL does not mask it.
+func TestBuildRepoAdapters_KafkaPublisherWithoutBrokersRefusesToBoot(t *testing.T) {
+	databaseURL := "postgres://u:***@127.0.0.1:1/order_management?sslmode=disable&connect_timeout=1"
+	t.Setenv("KAFKA_BROKERS", "")
+	start := time.Now()
+	_, _, _, _, _, closeFn, err := buildRepoAdapters(context.Background(), databaseURL, databaseURL, migrationsDirForTest(t), "kafka", quietLogger())
+	defer closeFn()
+	if err == nil {
+		t.Fatal("EVENT_PUBLISHER=kafka without KAFKA_BROKERS must fail boot")
+	}
+	if !strings.Contains(err.Error(), "KAFKA_BROKERS") {
+		t.Fatalf("err = %v, want it to name KAFKA_BROKERS", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("the refusal took %v; it must precede the database dial (err: %v)", elapsed, err)
 	}
 }
 

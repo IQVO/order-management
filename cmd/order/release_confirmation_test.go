@@ -144,8 +144,11 @@ func TestBuildFlagUnconfirmed_IsNilUnlessTheLoopIsOnWithATimeout(t *testing.T) {
 	t.Setenv("KAFKA_BROKERS", "b:9092")
 	t.Setenv("DATABASE_URL", "postgres://x")
 	t.Setenv("EVENT_PUBLISHER", "kafka")
-	if hook := buildFlagUnconfirmed(nil, quiet); hook != nil {
-		t.Fatal("kafka mode without a pool (in-memory run) must give no sweep hook")
+	// ADR 0055: there is no in-memory run — with the loop on and a
+	// timeout, the sweep hook is wired (nil pool here only stands in for
+	// the pool the test cannot open; the hook is never executed).
+	if hook := buildFlagUnconfirmed(nil, quiet); hook == nil {
+		t.Fatal("kafka mode with a timeout must wire the sweep hook")
 	}
 }
 
@@ -153,7 +156,10 @@ func TestBuildReleaseConfirmations_NilInterfaceWhenOffOrWithoutAPool(t *testing.
 	if got := buildReleaseConfirmations(releaseConfirmationConfig{mode: releaseConfirmationModeOff}, nil); got != nil {
 		t.Fatalf("off: %v, want a nil interface so the use cases' nil check is honest", got)
 	}
-	if got := buildReleaseConfirmations(releaseConfirmationConfig{mode: releaseConfirmationModeKafka}, nil); got != nil {
-		t.Fatalf("kafka without a pool: %v, want a nil interface (never a typed nil)", got)
+	// ADR 0055: there is no in-memory run — kafka mode wires the Postgres
+	// repo (nil pool only stands in for the real one; a typed nil is
+	// never boxed into the interface).
+	if _, ok := buildReleaseConfirmations(releaseConfirmationConfig{mode: releaseConfirmationModeKafka}, nil).(*postgres.ReleaseConfirmationRepo); !ok {
+		t.Fatal("kafka mode must wire the Postgres repo")
 	}
 }

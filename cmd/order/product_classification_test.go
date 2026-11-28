@@ -89,23 +89,24 @@ func TestBuildProductClassification_PermissiveStartsNothing(t *testing.T) {
 	stop() // must not panic or block
 }
 
-// No DATABASE_URL: the in-memory copy answers the port AND is what the
-// consumer writes, and the UnitOfWork is a true nil interface.
-func TestBuildProductClassification_KafkaWithoutDatabaseUsesTheMemoryCopy(t *testing.T) {
+// ADR 0055: there is no in-memory copy. Kafka mode ALWAYS wires the
+// Postgres store (what the lookup reads AND the consumer writes) plus the
+// Postgres processed-events gate.
+func TestBuildProductClassification_KafkaAlwaysWiresThePostgresCopy(t *testing.T) {
 	cfg := classificationConfig{mode: classificationModeKafka, groupID: "om-classification-test", brokers: []string{"127.0.0.1:1"}}
 	pc := buildProductClassification(cfg, nil, quietLogger())
-	store, ok := pc.lookup.(*productclassificationcopy.MemoryStore)
+	store, ok := pc.lookup.(*productclassificationcopy.PostgresStore)
 	if !ok {
-		t.Fatalf("lookup = %T, want *MemoryStore", pc.lookup)
+		t.Fatalf("lookup = %T, want *PostgresStore", pc.lookup)
 	}
-	if w, ok := pc.copy.(*productclassificationcopy.MemoryStore); !ok || w != store {
+	if w, ok := pc.copy.(*productclassificationcopy.PostgresStore); !ok || w != store {
 		t.Fatal("the consumer must write the same copy the lookup reads")
 	}
-	if _, ok := pc.processed.(*productclassificationcopy.MemoryProcessedEvents); !ok {
-		t.Fatalf("processed = %T, want the in-memory gate", pc.processed)
+	if _, ok := pc.processed.(*productclassificationcopy.PostgresProcessedEvents); !ok {
+		t.Fatalf("processed = %T, want the Postgres gate", pc.processed)
 	}
-	if pc.uow != nil {
-		t.Fatalf("uow = %v, want a true nil interface", pc.uow)
+	if pc.uow == nil {
+		t.Fatal("uow must be wired: the claim and the upsert commit atomically")
 	}
 	// The consumer starts against an unreachable broker and still stops
 	// promptly on shutdown.

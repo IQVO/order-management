@@ -14,8 +14,8 @@ import (
 
 	inboundkafka "github.com/claudioed/order-management/internal/adapters/inbound/kafka"
 	kafkaadapter "github.com/claudioed/order-management/internal/adapters/outbound/kafka"
-	"github.com/claudioed/order-management/internal/adapters/outbound/memory"
 	"github.com/claudioed/order-management/internal/adapters/outbound/postgres"
+	"github.com/claudioed/order-management/internal/adapters/outbound/system"
 	"github.com/claudioed/order-management/internal/adapters/outbound/telemetry"
 	"github.com/claudioed/order-management/internal/application/ports"
 	"github.com/claudioed/order-management/internal/application/usecases"
@@ -132,7 +132,7 @@ func parseReleaseConfirmationConfig(in releaseConfirmationEnv) (releaseConfirmat
 // PENDING rows through, or nil when the loop is off. It returns a nil
 // INTERFACE (never a typed nil) so the use cases' `!= nil` check is honest.
 func buildReleaseConfirmations(cfg releaseConfirmationConfig, pool *pgxpool.Pool) ports.ReleaseConfirmations {
-	if !cfg.enabled() || pool == nil {
+	if !cfg.enabled() {
 		return nil
 	}
 	return postgres.NewReleaseConfirmationRepo(pool)
@@ -158,7 +158,7 @@ func newReleaseConfirmationMetrics(logger *slog.Logger) ports.ReleaseConfirmatio
 // fact), which needs no order lookup, so its Orders repo stays nil.
 func buildFlagUnconfirmed(pool *pgxpool.Pool, logger *slog.Logger) func(context.Context) (int, error) {
 	cfg, err := releaseConfirmationConfigFromEnv(logger)
-	if err != nil || !cfg.enabled() || cfg.timeout <= 0 || pool == nil {
+	if err != nil || !cfg.enabled() || cfg.timeout <= 0 {
 		return nil
 	}
 	flag := &usecases.FlagUnconfirmedReleases{
@@ -166,7 +166,7 @@ func buildFlagUnconfirmed(pool *pgxpool.Pool, logger *slog.Logger) func(context.
 		Events: postgres.NewOutboxPublisher(pool,
 			kafkaadapter.NewPublisher(nil),
 			&kafkaadapter.AnalyticsPublisher{NewID: uuid.NewString}),
-		Clock:      memory.SystemClock{},
+		Clock:      system.Clock{},
 		UnitOfWork: postgres.NewUnitOfWork(pool),
 		Metrics:    newReleaseConfirmationMetrics(logger),
 		Logger:     logger,
@@ -180,7 +180,7 @@ func buildFlagUnconfirmed(pool *pgxpool.Pool, logger *slog.Logger) func(context.
 // (bounded) for the loop to return, so the in-flight message's offset commit
 // is not abandoned. With the loop off it starts nothing and returns a no-op.
 func startReleaseConfirmationConsumer(cfg releaseConfirmationConfig, pool *pgxpool.Pool, clock ports.Clock, logger *slog.Logger, deaths *consumerdeath.Deaths) (stop func()) {
-	if !cfg.enabled() || pool == nil {
+	if !cfg.enabled() {
 		return func() {}
 	}
 	confirm := &usecases.ConfirmRelease{
