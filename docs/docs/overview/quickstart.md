@@ -220,6 +220,7 @@ go run ./cmd/mcp
 
 # Analytics writer and reader: both need an analytical database
 export ANALYTICS_DATABASE_URL='postgres://order:order@localhost:5434/order_analytics?sslmode=disable'
+export KAFKA_BROKERS=localhost:9092               # required by the projector (ADR 0056): no default broker
 go run ./cmd/order-projector     # consumes warehouse.order-management.analytics, admin :8091
 go run ./cmd/order-reports       # :8092
 curl -s 'localhost:8092/reports/funnel?from=2026-10-01T00:00:00Z&to=2026-10-02T00:00:00Z'

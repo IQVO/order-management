@@ -72,3 +72,4 @@ new record.
 | [0053](./0053-match-planned-capacity-by-plan-site-id.md) | Match planned capacity to an order's site by the plan's site_id | Accepted |
 | [0054](./0054-idempotency-replay-classes.md) | Every problem type has an idempotency replay class; a retryable refusal is not stored | Accepted |
 | [0055](./0055-postgres-and-kafka-are-the-only-runtime.md) | Postgres and Kafka are the only runtime | Accepted |
+| [0056](./0056-the-projector-dials-only-configured-brokers.md) | The projector dials only configured brokers | Accepted |

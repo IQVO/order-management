@@ -111,7 +111,7 @@ Sources live in `cmd/order/` unless stated otherwise.
 | --- | --- | --- | --- | --- |
 | `ANALYTICS_DATABASE_URL` | unset | **yes** (boot error `ANALYTICS_DATABASE_URL is required`) | Read-write DSN of the analytical database (`MaxConns` 5, `statement_timeout` 10s). The projector owns this schema. | `cmd/order-projector/main.go` |
 | `ANALYTICS_MIGRATIONS_PATH` | `migrations/analytics` | no | Directory of the analytical migrations, applied at boot. | `cmd/order-projector/main.go` |
-| `KAFKA_BROKERS` | `localhost:9092` | no | Brokers of the `warehouse.order-management.analytics` topic, consumed with group `order-management-analytics`. | `cmd/order-projector/main.go` |
+| `KAFKA_BROKERS` | unset | **yes** (boot error `order-projector requires KAFKA_BROKERS: there is no default broker list …`) | Comma-separated brokers of the `warehouse.order-management.analytics` topic, consumed with group `order-management-analytics`. The projector no longer defaults to `localhost:9092`: it dials only configured brokers, and the refusal names the variable before telemetry or any dial (ADR 0056, extending ADR 0055). A blank or comma-only value counts as unset. | `cmd/order-projector/main.go` |
 | `ADMIN_ADDR` | `:8091` | no | Listen address of the admin server, which serves only `GET /healthz`. | `cmd/order-projector/main.go` |
 | `LOG_LEVEL` | `info` | no | `debug`, `info`, `warn`/`warning` or `error` (case-insensitive). | `cmd/order-projector/main.go` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `localhost:4317` | no | As for `cmd/order`. | `cmd/order-projector/main.go` |
@@ -156,7 +156,7 @@ rolls the api pods through the `checksum/config` annotation.
 | `config.outboxRelayInterval` | `OUTBOX_RELAY_INTERVAL` (order, via the ConfigMap) | always |
 | `config.outboxMaxAttempts` | `OUTBOX_MAX_ATTEMPTS` (order; default `"20"`, `"0"` = unlimited, ADR 0040) | always |
 | `config.housekeepingInterval`, `config.idempotencyKeyTtl`, `config.outboxRetention` | `HOUSEKEEPING_INTERVAL`, `IDEMPOTENCY_KEY_TTL`, `OUTBOX_RETENTION` (order) | a database is configured |
-| `kafka.brokers` | `KAFKA_BROKERS` (order) | `config.eventPublisher=kafka`, or `plannedCapacity.consumerGroup` or `productClassification.consumerGroup` is set |
+| `kafka.brokers` | `KAFKA_BROKERS` (order; also the projector) | order: `config.eventPublisher=kafka`, or `plannedCapacity.consumerGroup` or `productClassification.consumerGroup` is set; projector: `analytics.enabled` (always rendered there, and **required** by the binary, ADR 0056) |
 | `productClassification.mode`, `.consumerGroup` | `PRODUCT_CLASSIFICATION_MODE`, `PRODUCT_CLASSIFICATION_CONSUMER_GROUP` (order) | the value is non-empty |
 | `plannedCapacity.consumerGroup`, `.siteId` | `PLANNED_CAPACITY_CONSUMER_GROUP`, `PLANNED_CAPACITY_SITE_ID` (order) | the group is non-empty |
 | `demandProjection.siteId` | `DEMAND_PROJECTION_SITE_ID` (order) | non-empty |
