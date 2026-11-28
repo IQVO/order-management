@@ -341,11 +341,13 @@ func (p *Publisher) Encode(ctx context.Context, event shared.DomainEvent) (Encod
 	return Encoded{Topic: Topic, EventType: enc.ceTyp, Key: enc.key, Value: enc.value, Headers: headers}, true, nil
 }
 
-// Publish forwards event onto Kafka directly (no outbox) — used when the
-// service runs without Postgres (EVENT_PUBLISHER=kafka with no
-// DATABASE_URL). It is Encode's logic plus the actual broker write,
-// unchanged in observable behaviour from before the outbox refactor: one
-// producer span per call, header injection from that span's context, and
+// Publish forwards event onto Kafka directly, bypassing the outbox. No
+// runtime wiring calls it: since ADR 0055 every EVENT_PUBLISHER=kafka
+// publish goes through the transactional outbox and is written by
+// RelaySink.Send. Publish stays as the direct-write reference that
+// RelaySink's span is tested against: Encode's logic plus the actual
+// broker write, one producer span per call (shared options, see
+// producerSpanOptions), header injection from that span's context, and
 // the call's error recorded on the span before it is returned.
 func (p *Publisher) Publish(ctx context.Context, event shared.DomainEvent) error {
 	enc, ok, err := encodeEvent(event)

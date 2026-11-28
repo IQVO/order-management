@@ -27,6 +27,6 @@ const syncWriterBatchTimeout = 10 * time.Millisecond
 // opposite of the outbox's guarantee. The 1s default BatchTimeout masked
 // it; with prompt flushing, probes against a fresh 8-partition topic lost
 // whole batches in 3 of 6 runs, and 0 of 6 with RequireAll. RequireAll is
-// the durable choice; on the single-broker kind cluster it equals the
+// the durable choice; on the fleet's single-broker k3s cluster it equals the
 // leader's ack.
 const syncWriterRequiredAcks = kafkago.RequireAll
