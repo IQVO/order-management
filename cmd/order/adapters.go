@@ -2,27 +2,29 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/claudioed/order-management/internal/adapters/outbound/events"
-	"github.com/claudioed/order-management/internal/adapters/outbound/memory"
 	"github.com/claudioed/order-management/internal/adapters/outbound/postgres"
 	"github.com/claudioed/order-management/internal/application/ports"
 	"github.com/claudioed/order-management/internal/bootretry"
 )
 
-// buildRepoAdapters wires the Postgres adapters when DATABASE_URL is set,
-// or falls back to the in-memory adapters for local development without a
-// database. The event publisher defaults to that same memory/Postgres
-// choice ("log"), or can be switched to the Kafka integration-events
-// publisher via eventPublisher="kafka" (EVENT_PUBLISHER env), independent
-// of which repos are in use — mirroring inventory-storage's
-// EVENT_PUBLISHER=kafka|log pattern exactly. The returned *pgxpool.Pool is
-// nil for the in-memory case; buildRepromiseProcessedEvents reuses it
-// rather than opening a second pool against the same database.
+// errNoDatabaseURL is the ADR 0055 boot error: Postgres is the only runtime,
+// so there is no in-memory fallback for a missing DATABASE_URL.
+var errNoDatabaseURL = errors.New("DATABASE_URL is required: order-management runs on real Postgres only (no in-memory mode; ADR 0055)")
+
+// buildRepoAdapters wires the Postgres adapters. DATABASE_URL is mandatory
+// (ADR 0055): a blank value is an error naming the variable, never a silent
+// fall back to the in-memory repositories (those are test doubles and live
+// only in *_test.go files). The event publisher defaults to the log
+// publisher ("log", EVENT_PUBLISHER) or switches to the Kafka
+// integration-events publisher via eventPublisher="kafka".
 //
 // migrationsDatabaseURL is used ONLY for the golang-migrate step below —
 // the pgxpool opened just after it (and used for every subsequent
@@ -61,45 +63,42 @@ func buildRepoAdapters(ctx context.Context, databaseURL, migrationsDatabaseURL, 
 ) {
 	noop := func() {}
 
-	var (
-		orders     ports.OrderRepo
-		pool       *pgxpool.Pool
-		closeRepos = noop
-	)
-
-	if databaseURL == "" {
-		logger.Info("database url not configured; using in-memory adapters")
-		orders = memory.NewOrderRepo()
-	} else {
-		var err error
-		pool, err = openPostgres(ctx, databaseURL, migrationsDatabaseURL, migrationsPath, logger)
-		if err != nil {
-			return nil, nil, nil, nil, nil, noop, err
-		}
-		orders = postgres.NewOrderRepo(pool)
-		// ADR-0032: the housekeeping sweeper (idempotency_keys TTL +
-		// published outbox retention + outbox-lag gauge registration
-		// when the outbox is the publish path) starts for EVERY
-		// Postgres-backed process — idempotency keys are written
-		// regardless of EVENT_PUBLISHER — and must be stopped BEFORE
-		// the pool closes, which closeWithSweeper guarantees.
-		closeRepos = closeWithSweeper(pool, strings.EqualFold(eventPublisher, "kafka"), logger)
+	if strings.TrimSpace(databaseURL) == "" {
+		return nil, nil, nil, nil, nil, noop, errNoDatabaseURL
 	}
+	// Kafka is dialed only when the publisher is kafka, but when it is,
+	// a broker list is as mandatory as the database (no localhost default).
+	if strings.EqualFold(strings.TrimSpace(eventPublisher), "kafka") && len(splitBrokers(os.Getenv("KAFKA_BROKERS"))) == 0 {
+		return nil, nil, nil, nil, nil, noop, errKafkaPublisherNeedsBrokers
+	}
+
+	pool, err := openPostgres(ctx, databaseURL, migrationsDatabaseURL, migrationsPath, logger)
+	if err != nil {
+		return nil, nil, nil, nil, nil, noop, err
+	}
+	orders := postgres.NewOrderRepo(pool)
+	// ADR-0032: the housekeeping sweeper (idempotency_keys TTL +
+	// published outbox retention + outbox-lag gauge registration
+	// when the outbox is the publish path) starts for EVERY
+	// Postgres-backed process — idempotency keys are written
+	// regardless of EVENT_PUBLISHER — and must be stopped BEFORE
+	// the pool closes, which closeWithSweeper guarantees.
+	closeRepos := closeWithSweeper(pool, strings.EqualFold(eventPublisher, "kafka"), logger)
 
 	if !strings.EqualFold(eventPublisher, "kafka") {
 		// No transactional outbox without Kafka to relay onto: the log
-		// publisher is used regardless of persistence mode (mirrors
-		// process-path-management's buildEventPublisher convention) —
-		// use cases run their Save+Publish back to back (uow=nil, see
-		// atomically()) exactly as before this rollout. This also
-		// retires the old postgres.EventPublisher (`events` table with
-		// no relay ever draining it); Postgres persistence without Kafka
-		// now always logs instead of silently accumulating undelivered
-		// rows.
+		// publisher is used (mirrors process-path-management's
+		// buildEventPublisher convention) — use cases run their Save+Publish
+		// back to back (uow=nil, see atomically()) exactly as before this
+		// rollout. This also retires the old postgres.EventPublisher
+		// (`events` table with no relay ever draining it).
 		return orders, events.NewLogPublisher(logger), pool, nil, nil, closeRepos, nil
 	}
 
-	publisher, uow, relay, closeAll := buildKafkaPublishing(orders, pool, closeRepos, logger)
+	publisher, uow, relay, closeAll, err := buildKafkaPublishing(orders, pool, closeRepos, logger)
+	if err != nil {
+		return nil, nil, nil, nil, nil, noop, err
+	}
 	return orders, publisher, pool, uow, relay, closeAll, nil
 }
 
@@ -132,15 +131,9 @@ func openPostgres(ctx context.Context, databaseURL, migrationsDatabaseURL, migra
 }
 
 // buildRepromiseProcessedEvents selects RepromiseOrder's idempotency-gate
-// adapter (ADR 0014 §5 / ADR 0018): Postgres-backed when pool is non-nil
-// (the same pool buildRepoAdapters already opened against DATABASE_URL —
-// migration 0004 already ran as part of that same RunMigrations call), or
-// in-memory for local development with no DATABASE_URL, mirroring every
-// other repo adapter's memory/Postgres selection in this composition root.
+// adapter (ADR 0014 §5 / ADR 0018): always Postgres — the pool
+// buildRepoAdapters opened against the mandatory DATABASE_URL (migration
+// 0004 already ran as part of that same RunMigrations call).
 func buildRepromiseProcessedEvents(pool *pgxpool.Pool, logger *slog.Logger) ports.RepromiseProcessedEvents {
-	if pool == nil {
-		logger.Info("database url not configured; using in-memory repromise idempotency gate")
-		return memory.NewRepromiseProcessedEventsRepo()
-	}
 	return postgres.NewRepromiseProcessedEventsRepo(pool)
 }

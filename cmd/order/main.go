@@ -21,10 +21,11 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	inboundhttp "github.com/claudioed/order-management/internal/adapters/inbound/http"
-	"github.com/claudioed/order-management/internal/adapters/outbound/memory"
+	"github.com/claudioed/order-management/internal/adapters/outbound/system"
 	"github.com/claudioed/order-management/internal/adapters/outbound/telemetry"
 	"github.com/claudioed/order-management/internal/consumerdeath"
 )
@@ -48,6 +49,20 @@ func run() error {
 
 	ctx := context.Background()
 
+	// ADR 0055: Postgres (and Kafka where dialed) is the only runtime.
+	// DATABASE_URL is validated BEFORE telemetry, the listener or any
+	// dial, and the error names the variable, so a misconfigured
+	// deployment fails fast at boot instead of coming up "healthy" on
+	// test doubles.
+	db := dbConfigFromEnv()
+	if strings.TrimSpace(db.url) == "" {
+		return errNoDatabaseURL
+	}
+	eventPublisher := getenv("EVENT_PUBLISHER", "log")
+	if strings.EqualFold(strings.TrimSpace(eventPublisher), "kafka") && len(splitBrokers(os.Getenv("KAFKA_BROKERS"))) == 0 {
+		return errKafkaPublisherNeedsBrokers
+	}
+
 	// ADR 0045: every Kafka consumer goroutine reports an unexpected stop
 	// here; serveAndShutdown ends the process on the first.
 	deaths := consumerdeath.New()
@@ -64,7 +79,6 @@ func run() error {
 	}
 
 	httpAddr := getenv("HTTP_ADDR", ":8080")
-	db := dbConfigFromEnv()
 
 	// ADR 0036: validate PRODUCT_CLASSIFICATION_* before anything else is
 	// built, so a stale PRODUCT_CLASSIFICATION_MODE=http fails boot first.
@@ -87,7 +101,7 @@ func run() error {
 		return err
 	}
 
-	orders, publisher, dbPool, uow, relay, closeAdapters, err := buildRepoAdapters(ctx, db.url, db.migrationsURL, db.migrationsPath, getenv("EVENT_PUBLISHER", "log"), logger)
+	orders, publisher, dbPool, uow, relay, closeAdapters, err := buildRepoAdapters(ctx, db.url, db.migrationsURL, db.migrationsPath, eventPublisher, logger)
 	if err != nil {
 		return err
 	}
@@ -109,7 +123,7 @@ func run() error {
 
 	promise := buildPromisePolicy(catalogue, cptSchedule, capacity, logger)
 
-	clock := memory.SystemClock{}
+	clock := system.Clock{}
 	server := buildInboundServer(orders, publisher, clock, promise, inventory, classification.lookup, catalogue, orderMetrics, uow, buildReleaseConfirmations(releaseConfirmationCfg, dbPool), dbPool, readiness, logger)
 
 	// ADR 0036: in kafka mode the local classification copy's consumer

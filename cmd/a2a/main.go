@@ -211,9 +211,9 @@ func buildDeps(ctx context.Context, cfg bootConfig, logger *slog.Logger) (inboun
 }
 
 // buildAdapters wires the Postgres OrderRepo. DATABASE_URL is mandatory
-// (loadBootConfig refuses to boot without it), so unlike cmd/mcp and
-// cmd/order there is NO in-memory fallback here; there is also no event
-// publisher, since this agent is read-only.
+// (loadBootConfig refuses to boot without it) and there is NO in-memory
+// fallback here, as in every binary of this repo (ADR 0055); there is
+// also no event publisher, since this agent is read-only.
 //
 // migrationsDatabaseURL is used ONLY for the golang-migrate step below,
 // mirroring cmd/order/main.go's buildRepoAdapters exactly — see its doc
