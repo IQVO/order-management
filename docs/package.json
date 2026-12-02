@@ -81,8 +81,9 @@
     "@vitest/ui": "^5.0.5",
     "launch-editor": "^2.14.2",
     "follow-redirects": "^1.16.1",
-    "minimatch": "^11.0.3",
+    "minimatch": "^11.0.8",
     "glob": "^14.0.3",
-    "shelljs": "^0.10.0"
+    "shelljs": "^0.10.0",
+    "http-proxy-middleware": "^2.0.11"
   }
 }

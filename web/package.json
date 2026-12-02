@@ -15,7 +15,7 @@
     "@warehouse/ui-kit": "file:../../warehouse-ui-kit",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "react-router-dom": "^7.18.3"
+    "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
     "@module-federation/vite": "^1.21.0",
