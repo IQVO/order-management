@@ -138,7 +138,7 @@ func TestProductClassificationConsumer_RealBrokerAndPostgres_ReachesIntake(t *te
 		t.Fatalf("intake before any classification: %v, want accepted (fail-open)", err)
 	}
 
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic, Balancer: &kafkago.Hash{}}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic, Balancer: &kafkago.Hash{}}
 	defer func() { _ = writer.Close() }()
 	msgs := []kafkago.Message{
 		// A non-CloudEvent first: it must not block what follows.

@@ -130,7 +130,7 @@ func TestRepromiseConsumer_RealTaskCPTMissedMessage_DrivesRepromiseOrder(t *test
 	go func() { runErr <- consumer.Run(consumeCtx) }()
 
 	orderRef := usecases.WorkUnitID(orderID, 1)
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer func() { _ = writer.Close() }()
 	if err := writer.WriteMessages(ctx, kafkago.Message{
 		Key:   []byte(fmt.Sprintf("evt-%d", time.Now().UnixNano())),
@@ -310,7 +310,7 @@ func TestRepromiseConsumer_RedeliveredSameCloudEventsId_FiresRepromiseExactlyOnc
 	eventID := fmt.Sprintf("evt-redelivered-%d", time.Now().UnixNano()) // SAME CloudEvents id on both physical messages
 	value := mustTaskCPTMissedEnvelopeJSONWithEventID(t, eventID, orderRef)
 
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer func() { _ = writer.Close() }()
 	if err := writer.WriteMessages(ctx,
 		kafkago.Message{Key: []byte(eventID), Value: value},

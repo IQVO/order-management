@@ -158,7 +158,7 @@ func TestPlannedCapacityConsumer_RealBrokerAndPostgres_EndToEnd(t *testing.T) {
 
 	// Publish: a legacy-flat poison message FIRST (must not block what
 	// follows), then the real plan lifecycle, a replay and a bottleneck.
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic, Balancer: &kafkago.Hash{}}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic, Balancer: &kafkago.Hash{}}
 	defer func() { _ = writer.Close() }()
 	t0 := time.Date(2026, 10, 4, 21, 15, 30, 0, time.UTC)
 	t1 := time.Date(2026, 10, 4, 21, 45, 10, 0, time.UTC)

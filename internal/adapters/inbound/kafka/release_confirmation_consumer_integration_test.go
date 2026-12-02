@@ -141,7 +141,7 @@ func TestReleaseConfirmationConsumer_RealBrokerAndPostgres_EndToEnd(t *testing.T
 		// everything before it on the (single) partition has been handled.
 		rcItEvent(t, rcItTypeCreated, "evt-sentinel", "ord-it-2-line-1", rcItOrderData("ord-it-2", 1)),
 	}
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic, Balancer: &kafkago.Hash{}}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic, Balancer: &kafkago.Hash{}}
 	defer func() { _ = writer.Close() }()
 	publishDeadline := time.Now().Add(30 * time.Second)
 	for {
