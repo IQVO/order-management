@@ -157,7 +157,7 @@ func assertCleanShutdownMidHandle(t *testing.T, ctx context.Context, brokers []s
 	createRepromiseTopic(t, ctx, brokers, topic)
 	createRepromiseTopic(t, ctx, brokers, dlqTopic)
 
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer func() { _ = writer.Close() }()
 	// The writer's metadata cache can lag the just-created topic for a moment
 	// (UnknownTopicOrPartition): retry the publish until the deadline.
