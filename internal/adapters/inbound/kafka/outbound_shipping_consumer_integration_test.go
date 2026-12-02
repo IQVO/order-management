@@ -229,7 +229,7 @@ func TestOutboundShippingConsumer_RealBrokerAndPostgres_EndToEnd(t *testing.T) {
 		{Key: malformed.Key, Value: malformed.Value}, // malformed data
 		osItConfirmed(t, "evt-os-sentinel", "load-os-it-8", sentinel.ID().String()),
 	}
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic, Balancer: &kafkago.Hash{}}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic, Balancer: &kafkago.Hash{}}
 	defer func() { _ = writer.Close() }()
 	publishDeadline := time.Now().Add(30 * time.Second)
 	for {
