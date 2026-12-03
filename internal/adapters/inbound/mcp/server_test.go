@@ -102,6 +102,7 @@ func TestServer_ToolsListAndCall(t *testing.T) {
 		t.Fatalf("tool returned error: %+v", res.Content)
 	}
 	out, ok := res.StructuredContent.(map[string]any)
+	out = plainJSON(out) // numbers as float64 (go-sdk 1.9)
 	if !ok {
 		t.Fatalf("no structured content: %+v", res.StructuredContent)
 	}
