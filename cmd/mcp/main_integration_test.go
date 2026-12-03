@@ -105,7 +105,7 @@ func TestMCPAgainstPostgres_ReadsWhatTheAPIWroteAndNeverWrites(t *testing.T) {
 		if err != nil || res.IsError {
 			t.Fatalf("%s: err=%v res=%+v", name, err, res)
 		}
-		return res.StructuredContent.(map[string]any)
+		return plainJSON(res.StructuredContent.(map[string]any))
 	}
 
 	// get_order answers the seeded order (docs/docs/mcp/tools.md §get_order).

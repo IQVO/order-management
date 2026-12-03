@@ -375,6 +375,7 @@ func TestMCP_GetOrderRoundTripThroughPostgres(t *testing.T) {
 		t.Fatalf("get_order returned a tool error: %+v", res.Content)
 	}
 	out, ok := res.StructuredContent.(map[string]any)
+	out = plainJSON(out) // numbers as float64 (go-sdk 1.9)
 	if !ok {
 		t.Fatalf("no structured content: %+v", res.StructuredContent)
 	}
@@ -443,6 +444,7 @@ func TestMCP_GetPromiseHealthAggregatesFromPostgres(t *testing.T) {
 		t.Fatalf("get_promise_health returned a tool error: %+v", res.Content)
 	}
 	out, ok := res.StructuredContent.(map[string]any)
+	out = plainJSON(out) // numbers as float64 (go-sdk 1.9)
 	if !ok {
 		t.Fatalf("no structured content: %+v", res.StructuredContent)
 	}
@@ -489,7 +491,8 @@ func TestMCP_GetPromiseHealthAggregatesFromPostgres(t *testing.T) {
 	if filtered.IsError {
 		t.Fatalf("get_promise_health (filtered) returned a tool error: %+v", filtered.Content)
 	}
-	fout, _ := filtered.StructuredContent.(map[string]any)
+	fout, _ := plainJSON(filtered.StructuredContent.(map[string]any))
+	fout = plainJSON(fout) // numbers as float64 (go-sdk 1.9)
 	if got := fout["ordersRepromised"].(float64); got != 0 {
 		t.Fatalf("ordersRepromised under a path filter = %v, want 0 (fleet-wide KPI)", got)
 	}
