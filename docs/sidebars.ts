@@ -164,6 +164,7 @@ const sidebars: SidebarsConfig = {
         'adr/0055-postgres-and-kafka-are-the-only-runtime',
         'adr/0056-the-projector-dials-only-configured-brokers',
         'adr/0057-the-outbox-relay-emits-the-producer-span',
+        'adr/0058-allocation-events-carry-the-reservation-bins-and-containers',
       ],
     },
   ],

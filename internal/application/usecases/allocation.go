@@ -48,6 +48,7 @@ func allocateLines(
 	o *order.Order,
 	lines []*order.OrderLine,
 	retry bool,
+	detail bool,
 ) (allocationOutcome, error) {
 	var outcome allocationOutcome
 
@@ -96,6 +97,9 @@ func allocateLines(
 		if err := transition(line.LineNo(), result.ReservationID); err != nil {
 			return outcome, err
 		}
+		if err := recordAllocationDetail(o, line.LineNo(), result, detail); err != nil {
+			return outcome, err
+		}
 		outcome.allocated++
 		if err := events.Publish(ctx, shared.NewOrderLineAllocated(
 			clock.Now(), o.ID(), line.LineNo(), line.SKU(), line.Quantity(), result.ReservationID,
@@ -135,6 +139,21 @@ type allocationDeps struct {
 	// this pass releases, written in the same unit of work as the release
 	// (ADR 0043). Nil means the confirmation loop is off.
 	ReleaseConfirmations ports.ReleaseConfirmations
+	// AllocationDetail is ALLOCATION_DETAIL_MODE=on (ADR 0058): store the
+	// allocations (bin, container) a reservation returns and carry them on
+	// the released lines of OrderAllocated/OrderPartiallyAllocated. False
+	// (the default) keeps every byte and row as before.
+	AllocationDetail bool
+}
+
+// recordAllocationDetail stores a reservation's allocations on the line when
+// the mode is on (ADR 0058). A re-reservation replaces what was stored, so an
+// empty result clears stale detail instead of keeping a bin the stock left.
+func recordAllocationDetail(o *order.Order, lineNo int, result ports.ReservationResult, detail bool) error {
+	if !detail {
+		return nil
+	}
+	return o.RecordAllocations(lineNo, result.Allocations)
 }
 
 // setPromiseDate applies deps.Promise (PromisePolicy, ADR 0014/ADR 0017)
@@ -292,7 +311,7 @@ func allocateAndRelease(
 
 	txErr := atomically(ctx, deps.UnitOfWork, func(ctx context.Context) error {
 		var allocErr error
-		outcome, allocErr = allocateLines(ctx, deps.Inventory, deps.Events, deps.Clock, o, lines, retry)
+		outcome, allocErr = allocateLines(ctx, deps.Inventory, deps.Events, deps.Clock, o, lines, retry, deps.AllocationDetail)
 		if allocErr != nil {
 			reportErr = allocErr
 			// Persist whatever was genuinely reserved upstream before

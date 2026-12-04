@@ -99,6 +99,10 @@ type ReleasedLine struct {
 	PromiseCptId     *string
 	PromiseBasis     *string
 	PromiseCutoffAt  *time.Time
+	// Allocations is ADR 0058's additive, optional per-line detail: where
+	// inventory-storage drew the line's stock from (bin, container). Nil
+	// when ALLOCATION_DETAIL_MODE is off or inventory-storage returned none.
+	Allocations []LineAllocation
 }
 
 // OrderAllocated: every line on the order is allocated — and, per the

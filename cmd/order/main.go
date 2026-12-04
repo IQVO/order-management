@@ -77,6 +77,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	allocationDetail, err := parseAllocationDetailMode(os.Getenv(allocationDetailModeEnv))
+	if err != nil {
+		return err
+	}
 
 	orders, publisher, dbPool, uow, relay, closeAdapters, err := buildRepoAdapters(ctx, db.url, db.migrationsURL, db.migrationsPath, eventPublisher, logger)
 	if err != nil {
@@ -101,7 +105,7 @@ func run() error {
 	promise := buildPromisePolicy(catalogue, cptSchedule, capacity, logger)
 
 	clock := system.Clock{}
-	server := buildInboundServer(orders, publisher, clock, promise, inventory, classification.lookup, catalogue, orderMetrics, uow, buildReleaseConfirmations(releaseConfirmationCfg, dbPool), dbPool, readiness, logger)
+	server := buildInboundServer(orders, publisher, clock, promise, inventory, classification.lookup, catalogue, orderMetrics, uow, buildReleaseConfirmations(releaseConfirmationCfg, dbPool), allocationDetail, dbPool, readiness, logger)
 
 	// ADR 0036: in kafka mode the local classification copy's consumer
 	// runs for the process lifetime; its stop runs after the HTTP drain

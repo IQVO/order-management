@@ -135,6 +135,8 @@ type ReceiveOrder struct {
 	// confirmation for every line this use case's release pass releases,
 	// in the same unit of work (ADR 0043). Nil means the loop is off.
 	ReleaseConfirmations ports.ReleaseConfirmations
+	// AllocationDetail is ALLOCATION_DETAIL_MODE=on (ADR 0058).
+	AllocationDetail bool
 }
 
 func (uc *ReceiveOrder) Execute(ctx context.Context, lines []NewLine, allowPartialShipment bool) (*order.Order, error) {
@@ -215,7 +217,7 @@ func (uc *ReceiveOrder) ExecuteWithSite(ctx context.Context, lines []NewLine, al
 	// pathway (OrderAllocationPartiallyFailed) still fires when any
 	// genuine progress was made before the failure, so this is never a
 	// silent swallow — just never surfaced as a ReceiveOrder failure.
-	deps := allocationDeps{Orders: uc.Orders, Inventory: uc.Inventory, Events: uc.Events, Clock: uc.Clock, Promise: uc.Promise, DemandProjection: uc.DemandProjection, UnitOfWork: uc.UnitOfWork, ReleaseConfirmations: uc.ReleaseConfirmations}
+	deps := allocationDeps{Orders: uc.Orders, Inventory: uc.Inventory, Events: uc.Events, Clock: uc.Clock, Promise: uc.Promise, DemandProjection: uc.DemandProjection, UnitOfWork: uc.UnitOfWork, ReleaseConfirmations: uc.ReleaseConfirmations, AllocationDetail: uc.AllocationDetail}
 	if err := allocateAndRelease(ctx, deps, o, o.LinesWithStatus(order.LinePending), false, releaseOnAllocation); err != nil {
 		return uc.orderAfterAllocationFailure(ctx, o)
 	}

@@ -49,6 +49,8 @@ type ReleaseHeldOrder struct {
 	// confirmation for every line this release moves to Released, in the
 	// same unit of work (ADR 0043). Nil means the loop is off.
 	ReleaseConfirmations ports.ReleaseConfirmations
+	// AllocationDetail is ALLOCATION_DETAIL_MODE=on (ADR 0058).
+	AllocationDetail bool
 }
 
 func (uc *ReleaseHeldOrder) Execute(ctx context.Context, id shared.OrderId) (*order.Order, error) {
@@ -90,7 +92,7 @@ func (uc *ReleaseHeldOrder) Execute(ctx context.Context, id shared.OrderId) (*or
 		return o, nil
 	}
 
-	deps := allocationDeps{Orders: uc.Orders, Inventory: uc.Inventory, Events: uc.Events, Clock: uc.Clock, Promise: uc.Promise, UnitOfWork: uc.UnitOfWork, ReleaseConfirmations: uc.ReleaseConfirmations}
+	deps := allocationDeps{Orders: uc.Orders, Inventory: uc.Inventory, Events: uc.Events, Clock: uc.Clock, Promise: uc.Promise, UnitOfWork: uc.UnitOfWork, ReleaseConfirmations: uc.ReleaseConfirmations, AllocationDetail: uc.AllocationDetail}
 	if err := allocateAndRelease(ctx, deps, o, nil, false, true); err != nil {
 		return nil, err
 	}

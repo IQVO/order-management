@@ -68,6 +68,7 @@ func releaseAllocatedLines(o *order.Order, promiseByLine map[int]order.PromiseGr
 		rl := shared.ReleasedLine{
 			LineNo: line.LineNo(), SKU: line.SKU(), PathID: line.PathID(), GiftWrap: line.GiftWrap(),
 			FulfillmentClass: class,
+			Allocations:      line.Allocations(),
 		}
 		if g, ok := promiseByLine[line.LineNo()]; ok {
 			cutoffAt := g.Promise.CutoffAt
@@ -104,6 +105,7 @@ func reconfirmAllocatedLines(
 	clock ports.Clock,
 	o *order.Order,
 	justReserved []*order.OrderLine,
+	detail bool,
 ) (int, error) {
 	skip := make(map[int]bool, len(justReserved))
 	for _, l := range justReserved {
@@ -124,6 +126,9 @@ func reconfirmAllocatedLines(
 		switch {
 		case err == nil:
 			if err := o.ReconfirmReservation(line.LineNo(), result.ReservationID); err != nil {
+				return lost, err
+			}
+			if err := recordAllocationDetail(o, line.LineNo(), result, detail); err != nil {
 				return lost, err
 			}
 		case errors.Is(err, ports.ErrInsufficientStock):
@@ -148,7 +153,7 @@ func reconfirmAllocatedLines(
 // re-backordered state instead of releasing. blocked reports that the
 // caller must stop (release is not allowed this pass).
 func reconfirmBeforeRelease(ctx context.Context, deps allocationDeps, o *order.Order, justReserved []*order.OrderLine, outcome *allocationOutcome) (bool, error) {
-	lost, err := reconfirmAllocatedLines(ctx, deps.Inventory, deps.Events, deps.Clock, o, justReserved)
+	lost, err := reconfirmAllocatedLines(ctx, deps.Inventory, deps.Events, deps.Clock, o, justReserved, deps.AllocationDetail)
 	if err != nil {
 		return true, err
 	}

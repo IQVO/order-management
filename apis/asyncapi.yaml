@@ -53,7 +53,9 @@ info:
     is shared verbatim with wes-work-planning's Kafka consumer and MUST
     NOT change without coordinating both sides. `fulfillment_class` is
     additive (ADR 0008); the top-level `site_id` is additive (ADR 0050,
-    omitempty — absent for an order without a caller-assigned site).
+    omitempty — absent for an order without a caller-assigned site);
+    `lines[].allocations` is additive (ADR 0058, omitted unless
+    `ALLOCATION_DETAIL_MODE=on`).
     `OrderRepromised` is the fleet's "your delivery is
     delayed" trigger, raised by the new `RepromiseOrder` consumer
     (ADR 0018) reacting to fulfillment-execution's `TaskCPTMissed`/
@@ -1935,6 +1937,35 @@ components:
             groups (promise_date is always the LATEST group's cutoff;
             an individual line's own group may cut off earlier). Absent
             under the same condition as promise_cpt_id.
+        allocations:
+          type: array
+          description: >-
+            ADR 0058's additive optional member: where inventory-storage
+            drew this line's reservation from, one entry per allocation in
+            the order it returned them (a line over several totes or bins
+            has several). Present only when ALLOCATION_DETAIL_MODE=on and
+            inventory-storage returned allocations; omitted otherwise, so
+            the line is byte-identical to the pre-0058 payload.
+          items:
+            $ref: "#/components/schemas/ReleasedLineAllocation"
+
+    ReleasedLineAllocation:
+      type: object
+      additionalProperties: false
+      required: [bin_id, quantity]
+      properties:
+        bin_id:
+          type: string
+          description: The bin the allocated stock sits in (inventory-storage `binId`).
+        container_id:
+          type: string
+          description: >-
+            Licence plate of the container (tote) the stock is in
+            (inventory-storage ADR 0054 `containerId`). Omitted for stock in
+            no container.
+        quantity:
+          type: integer
+          minimum: 1
 
     OrderReceivedAnalyticsData:
       type: object
