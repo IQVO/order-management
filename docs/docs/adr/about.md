@@ -117,6 +117,7 @@ Typos, broken links and formatting are of course fair game.
 | [0055](./0055-postgres-and-kafka-are-the-only-runtime.md) | Postgres and Kafka are the only runtime | Accepted; extended by ADR 0056 |
 | [0056](./0056-the-projector-dials-only-configured-brokers.md) | The projector dials only configured brokers | Accepted; extends 0055 |
 | [0057](./0057-the-outbox-relay-emits-the-producer-span.md) | The outbox relay emits the producer span: one `kafka.publish <topic>` span per drained message, parented on the stored trace headers | Accepted; amends 0022 §4's observable-behaviour claim |
+| [0058](./0058-allocation-events-carry-the-reservation-bins-and-containers.md) | OrderAllocated/OrderPartiallyAllocated lines carry the reservation's bins and containers (`allocations[]`), opt-in `ALLOCATION_DETAIL_MODE` | Proposed; additive on 0050's pattern |
 
 Each of these reconstructs a decision that is actually visible in this
 repository's `CLAUDE.md` and code — none is a generic placeholder.

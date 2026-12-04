@@ -60,6 +60,7 @@ func cloneOrder(o *order.Order) *order.Order {
 	lines := make([]*order.OrderLine, len(src))
 	for i, l := range src {
 		lines[i] = order.RehydrateOrderLine(l.LineNo(), l.SKU(), l.Quantity(), l.PathID(), l.GiftWrap(), l.Status(), l.ReservationID())
+		lines[i].RestoreAllocations(l.Allocations())
 	}
 	return order.Rehydrate(order.OrderSnapshot{
 		ID:                   o.ID(),

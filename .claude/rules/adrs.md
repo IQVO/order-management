@@ -455,6 +455,14 @@ Other ADR-adjacent facts worth knowing without opening every file:
   `KAFKA_BROKERS`; the `localhost:9092` default is gone and
   `runtime_refusal_test.go` pins it. Extends 0055 to the analytics side.
 
+- **0058 — PROPOSED: the allocation events carry the reservation's bins and
+  containers.** `ReleasedLine.Allocations` -> optional
+  `lines[].allocations[{bin_id, container_id?, quantity}]` (`omitempty`),
+  decoded from inventory-storage's `Reservation.allocations[]`, stored in
+  `order_lines.allocations` (migration 0017). Opt-in
+  `ALLOCATION_DETAIL_MODE=off|on` (default off = byte-identical events, NULL
+  column). Not on analytics.
+
 - Gateway API `HTTPRoute` chart template exists (`charts/order-management`
   `values.yaml` `gatewayApi:` block, `enabled: false` by default) —
   it is not itself the subject of a numbered ADR in this list; check the

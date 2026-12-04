@@ -42,6 +42,8 @@ type RetryAllocation struct {
 	// confirmation for every line this retry releases, in the same unit of
 	// work (ADR 0043). Nil means the loop is off.
 	ReleaseConfirmations ports.ReleaseConfirmations
+	// AllocationDetail is ALLOCATION_DETAIL_MODE=on (ADR 0058).
+	AllocationDetail bool
 }
 
 func (uc *RetryAllocation) Execute(ctx context.Context, id shared.OrderId) (*order.Order, error) {
@@ -58,7 +60,7 @@ func (uc *RetryAllocation) Execute(ctx context.Context, id shared.OrderId) (*ord
 		return nil, ErrNoBackorderedLines
 	}
 
-	deps := allocationDeps{Orders: uc.Orders, Inventory: uc.Inventory, Events: uc.Events, Clock: uc.Clock, Promise: uc.Promise, DemandProjection: uc.DemandProjection, UnitOfWork: uc.UnitOfWork, ReleaseConfirmations: uc.ReleaseConfirmations}
+	deps := allocationDeps{Orders: uc.Orders, Inventory: uc.Inventory, Events: uc.Events, Clock: uc.Clock, Promise: uc.Promise, DemandProjection: uc.DemandProjection, UnitOfWork: uc.UnitOfWork, ReleaseConfirmations: uc.ReleaseConfirmations, AllocationDetail: uc.AllocationDetail}
 	if err := allocateAndRelease(ctx, deps, o, backordered, true, o.ReleaseOnAllocation()); err != nil {
 		return nil, err
 	}

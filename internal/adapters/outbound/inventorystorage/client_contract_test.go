@@ -252,6 +252,16 @@ func checkDTOFieldsAgainstInventorySpec(t *testing.T, dt reflect.Type, sch *open
 			t.Errorf("%s.%s: json %q is not declared by the pinned schema", path, f.Name, name)
 			continue
 		}
+		if f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct {
+			// ADR 0058: allocations[] is an array of an object schema; walk
+			// the element DTO against the items schema.
+			if !p.Value.Type.Includes("array") || p.Value.Items == nil || p.Value.Items.Value == nil {
+				t.Errorf("%s.%s: Go slice of struct, pinned schema says %v", path, f.Name, p.Value.Type.Slice())
+				continue
+			}
+			checkDTOFieldsAgainstInventorySpec(t, f.Type.Elem(), p.Value.Items.Value, path+"."+name+"[]")
+			continue
+		}
 		if !wireTypeCompatible(f.Type, p.Value) {
 			t.Errorf("%s.%s: Go %s, pinned schema says %v", path, f.Name, f.Type, p.Value.Type.Slice())
 		}

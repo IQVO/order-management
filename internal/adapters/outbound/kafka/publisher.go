@@ -114,6 +114,15 @@ type releasedLineData struct {
 	PromiseCptId     string `json:"promise_cpt_id,omitempty"`
 	PromiseBasis     string `json:"promise_basis,omitempty"`
 	PromiseCutoffAt  string `json:"promise_cutoff_at,omitempty"`
+	// Allocations is ADR 0058's additive optional member, omitted when empty.
+	Allocations []allocationDetailData `json:"allocations,omitempty"`
+}
+
+// allocationDetailData is one draw of the line's reservation (ADR 0058).
+type allocationDetailData struct {
+	BinID       string `json:"bin_id"`
+	ContainerID string `json:"container_id,omitempty"`
+	Quantity    int    `json:"quantity"`
 }
 
 // allocationData is the `data` payload shape for both OrderAllocated and
@@ -210,12 +219,24 @@ func NewWriterForTopic(topic string, brokers ...string) *kafkago.Writer {
 	}
 }
 
+func toAllocationData(in []shared.LineAllocation) []allocationDetailData {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]allocationDetailData, len(in))
+	for i, a := range in {
+		out[i] = allocationDetailData{BinID: a.BinID, ContainerID: a.ContainerID, Quantity: a.Quantity}
+	}
+	return out
+}
+
 func toReleasedLineData(lines []shared.ReleasedLine) []releasedLineData {
 	out := make([]releasedLineData, 0, len(lines))
 	for _, l := range lines {
 		rl := releasedLineData{
 			LineNo: l.LineNo, SKU: l.SKU.String(), PathID: l.PathID.String(), GiftWrap: l.GiftWrap,
 			FulfillmentClass: l.FulfillmentClass,
+			Allocations:      toAllocationData(l.Allocations),
 		}
 		if l.PromiseCptId != nil {
 			rl.PromiseCptId = *l.PromiseCptId

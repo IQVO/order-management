@@ -323,6 +323,22 @@ func (o *Order) Allocate(lineNo int, reservationID string) error {
 	}
 }
 
+// RecordAllocations stores the bins and containers the line's reservation
+// drew from (ADR 0058). Only an Allocated line carries them; they follow the
+// reservation id (a re-reservation replaces them, LoseReservation clears
+// them). The slice is copied.
+func (o *Order) RecordAllocations(lineNo int, allocations []shared.LineAllocation) error {
+	line, err := o.line(lineNo)
+	if err != nil {
+		return err
+	}
+	if line.status != LineAllocated {
+		return ErrLineNotAllocated
+	}
+	line.RestoreAllocations(allocations)
+	return nil
+}
+
 // RetryAllocate is the ONLY transition from Backordered back to Allocated.
 func (o *Order) RetryAllocate(lineNo int, reservationID string) error {
 	line, err := o.line(lineNo)
@@ -370,6 +386,7 @@ func (o *Order) LoseReservation(lineNo int) error {
 	}
 	line.status = LineBackordered
 	line.reservationID = nil
+	line.allocations = nil
 	return nil
 }
 
