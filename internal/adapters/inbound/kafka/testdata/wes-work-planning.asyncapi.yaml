@@ -2715,6 +2715,18 @@ components:
                         forward-pick face, ADR-0048). Absent when neither
                         exists — the unit then completes exactly as before.
                       example: BIN-A1
+                    container_id:
+                      type: string
+                      description: >-
+                        OPTIONAL (ADR-0053). Licence plate of the container
+                        (tote) the pick is taken from. Present only when
+                        `PICK_SOURCE_MODE=allocation` and the order line
+                        carried EXACTLY ONE allocation naming a container
+                        (order-management ADR 0058): then `from_bin` is that
+                        allocation's bin too. Absent for every other pick
+                        (a line over several totes carries none). 1-64
+                        characters of `[A-Za-z0-9._-]`.
+                      example: TOTE-0001
                 case_break:
                   type: object
                   description: >-
