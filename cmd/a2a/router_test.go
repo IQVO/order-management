@@ -91,11 +91,13 @@ func TestNewRouter_EmitsStandardHTTPServerMetrics(t *testing.T) {
 	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	t.Cleanup(func() { otel.SetMeterProvider(previous) })
 
+	// A non-probe request drives the metrics: /healthz is excluded from them
+	// by design (the kubelet hits it every few seconds per pod).
 	h := newTestRouter(t)
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/agent-card.json", nil))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /healthz = %d", rec.Code)
+		t.Fatalf("GET agent card = %d, want 200", rec.Code)
 	}
 
 	var rm metricdata.ResourceMetrics

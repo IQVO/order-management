@@ -49,11 +49,15 @@ func TestReportsRouter_EmitsStandardHTTPServerMetrics(t *testing.T) {
 	collect := collectedMetricNames(t)
 	router := inboundhttp.NewReportsRouter(&inboundhttp.ReportsHandlers{}, nil, "order-reports")
 
+	// /healthz still answers 200, but is excluded from the duration metric by
+	// design (the kubelet hits it every few seconds per pod); the unmatched
+	// request below is what drives the metric assertions.
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /healthz = %d, want 200", rec.Code)
 	}
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/no-such-report", nil))
 
 	names := collect()
 	for _, want := range []string{"http.server.request.duration", "http.server.active_requests"} {
