@@ -1170,6 +1170,10 @@ components:
         `warehouse.work-planning.events`; the published `data` carries only
         `path_id`. Consumers wanting the depth and rate numbers should read
         the telemetry projection over REST rather than infer them here.
+        Two producers (ADR-0057): the owner-side sampler in `cmd/wes` raises
+        it on its own once per rising edge (and again after
+        `FLOW_SAMPLER_REASSERT_INTERVAL` while the breach lasts), and the
+        `SampleBacklog` command raises it on every qualifying call.
       contentType: application/cloudevents+json
       tags:
         - name: workpool
@@ -1243,7 +1247,8 @@ components:
         threshold and the recommendation is to throttle upstream release —
         the rope in Drum-Buffer-Rope pulling back on a saturated buffer.
         Actively published to `warehouse.work-planning.events`; the published
-        `data` carries only `path_id`.
+        `data` carries only `path_id`. Also raised by the owner-side sampler
+        in `cmd/wes`, once per rising edge (ADR-0057).
       contentType: application/cloudevents+json
       tags:
         - name: workpool
@@ -1275,6 +1280,8 @@ components:
         the recommendation is to move heads onto the path instead. Actively
         published to `warehouse.work-planning.events`; the published `data`
         carries only `path_id`. Workforce Management is the intended reader.
+        Also raised by the owner-side sampler in `cmd/wes`, once per rising
+        edge (ADR-0057).
       contentType: application/cloudevents+json
       tags:
         - name: workpool
