@@ -300,7 +300,7 @@ subscriber) consumes independently:
   and a boot with `EVENT_PUBLISHER=kafka` but no brokers fails naming both
   variables (ADR 0055); the default `log` publisher requires no broker at
   all, so `go test ./...` and local runs are unaffected either way.
-- **Local broker:** the fleet runs one Kafka broker inside the kind
+- **Local broker:** the fleet runs one Kafka broker inside the k3s
   cluster, reachable from the host at `localhost:9092` (bring it up with
   warehouse-infra). The repo-local `docker-compose.kafka.yml` was retired:
   it bound the same port.
