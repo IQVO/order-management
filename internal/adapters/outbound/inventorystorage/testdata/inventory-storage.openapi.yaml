@@ -69,9 +69,10 @@ tags:
       one SKU between two bins of the same site (ADR 0039).
   - name: HeldStock
     description: >
-      Stock held out of usable quantity (ADR 0052): the Damaged lines of an
-      inbound receipt, which are booked as HELD units instead of being
-      dropped. A held unit has no usable quantity and can never be reserved;
+      Stock held out of usable quantity: the Damaged lines of an inbound
+      receipt, booked as HELD units instead of being dropped (ADR 0052), and
+      the Good units inbound-receiving holds with ReceiptLineHeld
+      (QC_PENDING or SUSPECT), moved out of staged stock (ADR 0058). A held unit has no usable quantity and can never be reserved;
       a disposition (RELEASE, RETURN_TO_VENDOR, SCRAP, REWORK) settles it.
   - name: Containers
     description: >
@@ -210,13 +211,16 @@ paths:
       summary: Acknowledge inbound stock for a SKU
       description: >
         Stages a quantity of a SKU as received into the building
-        (publishes StockReceived) without assigning it to a bin yet. This
-        does NOT create a StockUnit aggregate: a StockUnit requires both an
+        (publishes StockReceived) without assigning it to a bin yet. The
+        quantity is added to the persisted staged stock of the SKU
+        (fleet-owned; ADR 0058), which a stow draws and a receiving hold
+        moves. It does NOT create a StockUnit: a StockUnit requires both an
         item-scan and a location-scan by construction (the
         stow-requires-both invariant), and a staged receipt has no bin yet.
-        The durable, addressable record only starts at StowStock — that is
-        why this operation returns 202 Accepted rather than 201 Created:
-        there is no resource here to hand back a Location for.
+        The staged total has no identity or GET route of its own, so this
+        operation returns 202 Accepted rather than 201 Created: there is no
+        resource here to hand back a Location for; the addressable StockUnit
+        starts at StowStock.
         Superseded by the inbound-receiving handover (K24, ADR 0037:
         inbound-receiving publishes
         `com.warehouse.wms.inbound-receiving.receipt.ReceiptLineReceived`,
@@ -276,10 +280,35 @@ paths:
                     detail: This endpoint changes state and requires a caller-supplied Idempotency-Key header so a retried request is never applied twice.
                     instance: /stock-receipts
         "409":
-          $ref: "#/components/responses/IdempotencyKeyReused"
+          description: >-
+            The receipt would overflow the staged total of the SKU
+            (staged-quantity-out-of-range, ADR 0058; retryable once staged
+            stock is stowed or held), or the Idempotency-Key was already used
+            with a different method, path or body (idempotency-key-reused).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                stagedQuantityOutOfRange:
+                  summary: The staged total would overflow
+                  value:
+                    type: https://errors.inventory-storage.warehouse-systems.dev/staged-quantity-out-of-range
+                    title: Staged quantity is out of range
+                    status: 409
+                    detail: staged quantity would overflow
+                    instance: /stock-receipts
+                idempotencyKeyReused:
+                  summary: Idempotency-Key reused with a different request
+                  value:
+                    type: https://errors.inventory-storage.warehouse-systems.dev/idempotency-key-reused
+                    title: Idempotency-Key was already used with a different request
+                    status: 409
+                    detail: The Idempotency-Key header on this request was already used with a different method, path or body. Use a new Idempotency-Key for a genuinely different request.
+                    instance: /stock-receipts
         "422":
           description: >
-            Quantity present but not a positive number.
+            Quantity present but not a positive number (zero-quantity).
           content:
             application/problem+json:
               schema:
@@ -346,8 +375,9 @@ paths:
                 state: AVAILABLE
         "400":
           description: >
-            Malformed JSON body, or SKU/binId missing (either scan absent,
-            including the domain-level stow-requires-both invariant).
+            Malformed JSON body, SKU/binId missing (either scan absent,
+            including the domain-level stow-requires-both invariant), or an
+            invalid ownerRef (invalid-owner-ref).
             A missing or malformed Idempotency-Key header is also a 400 (idempotency-key-required / idempotency-key-invalid).
           content:
             application/problem+json:
@@ -3190,8 +3220,10 @@ paths:
                 instance: /held-stock/hu-missing/dispositions
         "409":
           description: >-
-            The unit already has a final disposition (held-unit-closed), or a
-            concurrent writer changed it (concurrent-modification). The same
+            The unit already has a final disposition (held-unit-closed), a
+            concurrent writer changed it (concurrent-modification), or a
+            RELEASE would overflow the staged total of the SKU
+            (staged-quantity-out-of-range, ADR 0058; the unit stays HELD). The same
             Idempotency-Key reused with a different method, path or body is
             also a 409 (idempotency-key-reused).
           content:
@@ -3812,7 +3844,10 @@ components:
           type: integer
           format: int64
           minimum: 1
-          description: Quantity received. Must be a positive integer.
+          description: >-
+            Quantity received. Must be a positive integer. It is added to the
+            SKU's staged total (a 64-bit sum, ADR 0058); a receipt that would
+            overflow that total is a 409 staged-quantity-out-of-range.
           example: 10
 
     StagedReceipt:
@@ -3851,6 +3886,18 @@ components:
           minLength: 1
           description: Target bin's coded slot identifier (location-scan).
           example: A-1-1
+        ownerRef:
+          type: string
+          nullable: true
+          maxLength: 64
+          pattern: '^[A-Za-z0-9._-]*$'
+          description: >-
+            Optional owner of the stowed units (ADR 0045, ADR 0058); omitted for
+            fleet-owned stock. The stow draws this owner's staged stock, so a
+            seller's units stowed here are no longer staged for a receiving
+            hold. At most 64 characters of [A-Za-z0-9._-] (else 400
+            invalid-owner-ref).
+          example: seller-a
 
     StockUnit:
       type: object
