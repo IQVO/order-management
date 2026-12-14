@@ -67,6 +67,12 @@ tags:
       (item-scan + location-scan), which is the only way a StockUnit
       aggregate comes into existence. RelocateStock moves usable stock of
       one SKU between two bins of the same site (ADR 0039).
+  - name: CountOverages
+    description: >
+      The surplus cycle counts found (ADR 0057): more physically present in a
+      bin than the records say. An overage is a claim awaiting a decision,
+      never usable stock; APPROVE books it as a stock unit, REJECT books
+      nothing.
   - name: HeldStock
     description: >
       Stock held out of usable quantity: the Damaged lines of an inbound
@@ -430,7 +436,8 @@ paths:
             classified, rule-relevant SKU, or the SKU carries a DOT hazard
             class (ADR 0010) that is incompatible with another SKU already
             occupying the target bin (same-bin DOT segregation),
-            or the bin is an `AutomatedStorage` location, which holds container stock only (automated-storage-requires-container, ADR 0054).
+            or the bin is an `AutomatedStorage` location, which holds container stock only (automated-storage-requires-container, ADR 0054),
+            or facility-layout has taken the bin out of service for a while (location-out-of-service, ADR 0060; retry once it returns).
             The same Idempotency-Key reused with a different method, path or body is also a 409 (idempotency-key-reused).
           content:
             application/problem+json:
@@ -444,6 +451,14 @@ paths:
                     title: An automated storage location holds container stock only
                     status: 409
                     detail: an automated storage location holds container stock only
+                    instance: /stowages
+                locationOutOfService:
+                  summary: Stow into a location facility-layout has out of service
+                  value:
+                    type: https://errors.inventory-storage.warehouse-systems.dev/location-out-of-service
+                    title: The location is out of service
+                    status: 409
+                    detail: the location is out of service
                     instance: /stowages
                 binFull:
                   summary: Bin capacity exceeded
@@ -1266,8 +1281,14 @@ paths:
         located/lost sub-quantities — kept simple by design) and publishes
         ItemUnlocated per unit touched. An overage (counted > system) is
         reported as a DiscrepancyDetected/CycleCountCompleted(discrepancy=true)
-        pair for a separate receiving/audit process to reconcile — this
-        endpoint does not itself create the extra stock. Each call with a
+        pair and recorded as one OPEN count overage per SKU of the optional
+        `lines` breakdown (one naming no SKU when there is none): this
+        endpoint does not itself create the extra stock, a human decision on
+        `POST /count-overages/{id}/decisions` books or rejects it (ADR 0057).
+        `lines` must add up to `countedQuantity` and repeat no
+        (sku, ownerRef); each line that counted more than the system holds
+        of its (sku, ownerRef) claims its excess, in order, trimmed so the
+        overages never add up to more than the bin-wide surplus. Each call with a
         new Idempotency-Key represents a new physical count event and is
         intentionally repeatable (recounting a bin is a normal operational
         action); a retry with the SAME Idempotency-Key replays the first
@@ -1283,22 +1304,57 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/CycleCountRequest"
-            example:
-              countedQuantity: 9
+            examples:
+              binWide:
+                summary: One bin-wide quantity, no breakdown
+                value:
+                  countedQuantity: 9
+              withBreakdown:
+                summary: A per-SKU breakdown that adds up to the counted quantity
+                value:
+                  countedQuantity: 15
+                  lines:
+                    - sku: SKU-1
+                      counted: 10
+                    - sku: SKU-9
+                      ownerRef: seller-a
+                      counted: 5
       responses:
         "200":
           description: >
             Cycle count recorded and reconciled (discrepancy indicates
-            whether counted quantity differed from system quantity).
+            whether counted quantity differed from system quantity). An
+            overage count also carries the `countId` and the OPEN `overages`
+            it recorded.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CycleCountResult"
-              example:
-                binId: A-1-1
-                countedQuantity: 9
-                systemQuantity: 10
-                discrepancy: true
+              examples:
+                shortfall:
+                  summary: A shortfall
+                  value:
+                    binId: A-1-1
+                    countedQuantity: 9
+                    systemQuantity: 10
+                    discrepancy: true
+                overage:
+                  summary: An overage recorded as an OPEN count overage
+                  value:
+                    binId: WH1-STOR-AMB-A01-01-01-A
+                    countedQuantity: 15
+                    systemQuantity: 10
+                    discrepancy: true
+                    countId: cc-5b1e0c7a-93d2-4f0e-a1f4-6c2d8e9b0a13
+                    overages:
+                      - id: co-7d2f4a90-3b1c-4e58-9a06-1f8c5d3e2b47
+                        countId: cc-5b1e0c7a-93d2-4f0e-a1f4-6c2d8e9b0a13
+                        binId: WH1-STOR-AMB-A01-01-01-A
+                        sku: SKU-9
+                        ownerRef: seller-a
+                        quantity: 5
+                        state: OPEN
+                        detectedAt: "2026-12-12T09:00:00Z"
           headers:
             Idempotency-Replayed:
               $ref: "#/components/headers/IdempotencyReplayed"
@@ -1306,7 +1362,9 @@ paths:
           description: >
             Malformed JSON body, binId path segment missing/empty, or the
             body omits countedQuantity (an explicit 0 is a valid empty-bin
-            count; omitting the field is a client mistake).
+            count; omitting the field is a client mistake), or a `lines`
+            entry omits `counted` (count-line-counted-required), has an empty
+            or invalid `sku` or an invalid `ownerRef`.
             A missing or malformed Idempotency-Key header is also a 400 (idempotency-key-required / idempotency-key-invalid).
           content:
             application/problem+json:
@@ -1352,7 +1410,12 @@ paths:
         "409":
           $ref: "#/components/responses/IdempotencyKeyReused"
         "422":
-          description: countedQuantity present but negative.
+          description: >-
+            countedQuantity (or a line's counted) present but negative, or the
+            `lines` do not add up to countedQuantity (count-lines-mismatch) or
+            repeat a (sku, ownerRef) (duplicate-count-line), or the surplus is
+            larger than the 32-bit quantity the ledger books
+            (count-quantity-too-large).
           content:
             application/problem+json:
               schema:
@@ -1654,7 +1717,8 @@ paths:
             line is unknown), a bin outside the destination site's
             custody, a bin quantity sum mismatch, or the receipt already
             has a DIFFERENT staged scan,
-            or the bin is an `AutomatedStorage` location, which holds container stock only (automated-storage-requires-container, ADR 0054).
+            or the bin is an `AutomatedStorage` location, which holds container stock only (automated-storage-requires-container, ADR 0054),
+            or facility-layout has taken the bin out of service for a while (location-out-of-service, ADR 0060; retry once it returns).
             The same Idempotency-Key reused with a different method, path or body is also a 409 (idempotency-key-reused).
           content:
             application/problem+json:
@@ -1811,7 +1875,8 @@ paths:
             of the SKU in fromBin is below quantity (insufficient-usable),
             toBin has no room (bin-full), or a concurrent writer changed a
             bin or a touched unit (concurrent-modification),
-            or the bin is an `AutomatedStorage` location, which holds container stock only (automated-storage-requires-container, ADR 0054).
+            or the bin is an `AutomatedStorage` location, which holds container stock only (automated-storage-requires-container, ADR 0054),
+            or facility-layout has taken the bin out of service for a while (location-out-of-service, ADR 0060; retry once it returns).
             The same Idempotency-Key reused with a different method, path or body is also a 409 (idempotency-key-reused).
           content:
             application/problem+json:
@@ -2083,7 +2148,8 @@ paths:
             the container is not SEALED (container-not-sealed), the bin is in
             another site (container-not-at-site), the bin has no room
             (bin-full), or a concurrent writer changed it
-            (concurrent-modification).
+            (concurrent-modification), or facility-layout has taken the bin out
+            of service for a while (location-out-of-service, ADR 0060).
             The same Idempotency-Key reused with a different method, path or body is also a 409 (idempotency-key-reused).
           content:
             application/problem+json:
@@ -2222,7 +2288,8 @@ paths:
             looseBin is in another site (container-not-at-site) or has no
             room (bin-full), or a concurrent writer changed it
             (concurrent-modification),
-            or the bin is an `AutomatedStorage` location, which holds container stock only (automated-storage-requires-container, ADR 0054).
+            or the bin is an `AutomatedStorage` location, which holds container stock only (automated-storage-requires-container, ADR 0054),
+            or facility-layout has taken the bin out of service for a while (location-out-of-service, ADR 0060; retry once it returns).
             The same Idempotency-Key reused with a different method, path or body is also a 409 (idempotency-key-reused).
           content:
             application/problem+json:
@@ -2614,7 +2681,9 @@ paths:
             hazmat-class-incompatible), the facility-layout lookup is
             unavailable for a Hazmat or TemperatureSensitive SKU
             (location-classification-unavailable), or a concurrent writer
-            changed the bin or the tote (concurrent-modification).
+            changed the bin or the tote (concurrent-modification), or
+            facility-layout has taken the bin out of service for a while
+            (location-out-of-service, ADR 0060).
             The same Idempotency-Key reused with a different method, path or body is also a 409 (idempotency-key-reused).
           content:
             application/problem+json:
@@ -2822,7 +2891,9 @@ paths:
             unavailable for a Hazmat or TemperatureSensitive SKU
             (location-classification-unavailable), a unit in the tote is held
             or unlocated (unit-held, unit-unlocated), or a concurrent writer
-            changed a bin, a unit or the tote (concurrent-modification).
+            changed a bin, a unit or the tote (concurrent-modification), or
+            facility-layout has taken the destination bin out of service for a
+            while (location-out-of-service, ADR 0060).
             The same Idempotency-Key reused with a different method, path or body is also a 409 (idempotency-key-reused).
           content:
             application/problem+json:
@@ -3251,6 +3322,252 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /count-overages:
+    get:
+      operationId: listCountOverages
+      summary: List the surplus cycle counts found
+      description: >-
+        The overages cycle counts recorded (ADR 0057): more physically present
+        in a bin than the records say. An overage is a claim awaiting a
+        decision, never usable stock. Oldest first (ties by id), filtered by
+        `state` (absent: every state) and `binId`. Keyset-paginated (REST
+        guideline section 3): `{items, nextCursor}`, `limit` (1-500, default
+        100) and the opaque `cursor`. Any other query parameter is 400
+        `unknown-query-parameter`. Side-effect-free.
+      tags: [CountOverages]
+      parameters:
+        - name: state
+          in: query
+          required: false
+          description: Only overages in this state; the work queue is `OPEN`.
+          schema:
+            type: string
+            enum: [OPEN, APPROVED, REJECTED]
+        - name: binId
+          in: query
+          required: false
+          description: Only the overages found in this bin.
+          schema:
+            type: string
+            example: WH1-STOR-AMB-A01-01-01-A
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of count overages (possibly none), oldest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountOveragePage"
+              example:
+                items:
+                  - id: co-7d2f4a90-3b1c-4e58-9a06-1f8c5d3e2b47
+                    countId: cc-5b1e0c7a-93d2-4f0e-a1f4-6c2d8e9b0a13
+                    binId: WH1-STOR-AMB-A01-01-01-A
+                    ownerRef: seller-a
+                    quantity: 5
+                    state: OPEN
+                    detectedAt: "2026-12-12T09:00:00Z"
+        "400":
+          description: >-
+            `state` is not OPEN, APPROVED or REJECTED (invalid-overage-state),
+            `binId` is empty or invalid, `limit` or `cursor` is invalid
+            (invalid-limit, invalid-cursor), or an undeclared query parameter
+            was sent (unknown-query-parameter).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.inventory-storage.warehouse-systems.dev/invalid-overage-state
+                title: state must be OPEN, APPROVED or REJECTED
+                status: 400
+                detail: "invalid count overage state: \"CLOSED\" (want OPEN, APPROVED or REJECTED)"
+                instance: /count-overages
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /count-overages/{id}:
+    get:
+      operationId: getCountOverage
+      summary: Read one count overage
+      description: >-
+        A count overage with the count and bin it was found in and, once
+        decided, its state, note and the stock unit an approval booked. A
+        decided overage stays readable here as the audit trail.
+        Side-effect-free.
+      tags: [CountOverages]
+      parameters:
+        - $ref: "#/components/parameters/CountOverageId"
+      responses:
+        "200":
+          description: The count overage.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountOverage"
+              example:
+                id: co-7d2f4a90-3b1c-4e58-9a06-1f8c5d3e2b47
+                countId: cc-5b1e0c7a-93d2-4f0e-a1f4-6c2d8e9b0a13
+                binId: WH1-STOR-AMB-A01-01-01-A
+                sku: SKU-9
+                ownerRef: seller-a
+                quantity: 5
+                state: OPEN
+                detectedAt: "2026-12-12T09:00:00Z"
+        "404":
+          description: No count overage has this id.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.inventory-storage.warehouse-systems.dev/count-overage-not-found
+                title: Count overage not found
+                status: 404
+                detail: count overage not found
+                instance: /count-overages/co-missing
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /count-overages/{id}/decisions:
+    post:
+      operationId: decideCountOverage
+      summary: Approve or reject a cycle-count overage
+      description: >-
+        The decision that settles an overage (ADR 0057), mirroring the
+        held-stock disposition (ADR 0052). APPROVE books the surplus as a
+        loose stock unit in the counted bin under the rules of a stow: the
+        bin must exist, have a known site and room for the quantity and accept
+        loose stock, and the SKU must pass the hazmat placement and DOT
+        segregation checks. Supply `sku` when the count named none. It emits
+        `CountOverageReconciled` and `BinStockLevelChanged` (reason COUNT).
+        REJECT books nothing and emits `CountOverageRejected`. The decision,
+        the bin and unit writes and the events are one transaction: a refusal
+        leaves the overage OPEN. An overage that already has a decision is 409
+        `count-overage-closed`.
+
+
+        Behind the Idempotency-Key middleware like the other creating POSTs
+        (ADR 0018).
+      tags: [CountOverages]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/CountOverageId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [APPROVE, REJECT]
+                sku:
+                  type: string
+                  description: >-
+                    The SKU of the counted stock. Required to APPROVE an
+                    overage whose count named no SKU; with a recorded SKU it
+                    must be absent or equal. Ignored by REJECT.
+                note:
+                  type: string
+                  maxLength: 500
+                  description: Why the decision was taken.
+            example:
+              decision: APPROVE
+              sku: SKU-9
+              note: found behind the rack
+      responses:
+        "200":
+          description: The overage after the decision (APPROVED with its stock unit, or REJECTED).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountOverage"
+              example:
+                id: co-7d2f4a90-3b1c-4e58-9a06-1f8c5d3e2b47
+                countId: cc-5b1e0c7a-93d2-4f0e-a1f4-6c2d8e9b0a13
+                binId: WH1-STOR-AMB-A01-01-01-A
+                sku: SKU-9
+                ownerRef: seller-a
+                quantity: 5
+                state: APPROVED
+                detectedAt: "2026-12-12T09:00:00Z"
+                decidedAt: "2026-12-12T11:30:00Z"
+                note: found behind the rack
+                stockUnitId: su-9a1e0f3c-2b4d-4c6e-8f00-112233445566
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+        "400":
+          description: >-
+            Malformed body, an empty or invalid `sku`, or the Idempotency-Key
+            header absent.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.inventory-storage.warehouse-systems.dev/idempotency-key-required
+                title: Idempotency-Key header is required
+                status: 400
+                detail: This endpoint changes state and requires a caller-supplied Idempotency-Key header so a retried request is never applied twice.
+                instance: /count-overages/co-7d2f4a90-3b1c-4e58-9a06-1f8c5d3e2b47/decisions
+        "404":
+          description: No count overage has this id, or its bin is gone (bin-not-found).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.inventory-storage.warehouse-systems.dev/count-overage-not-found
+                title: Count overage not found
+                status: 404
+                detail: count overage not found
+                instance: /count-overages/co-missing/decisions
+        "409":
+          description: >-
+            The overage already has a decision (count-overage-closed), the bin
+            cannot take the stock (bin-full, bin-site-unknown,
+            hazmat-zone-required, temperature-class-mismatch,
+            hazmat-class-incompatible,
+            location-classification-unavailable,
+            automated-storage-requires-container) or a concurrent writer
+            changed it (concurrent-modification). The same Idempotency-Key
+            reused with a different method, path or body is also a 409
+            (idempotency-key-reused).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.inventory-storage.warehouse-systems.dev/count-overage-closed
+                title: Count overage already has a final decision
+                status: 409
+                detail: count overage already has a final decision
+                instance: /count-overages/co-7d2f4a90-3b1c-4e58-9a06-1f8c5d3e2b47/decisions
+        "422":
+          description: >-
+            The decision is not APPROVE or REJECT (invalid-overage-decision),
+            an APPROVE names no SKU where the count named none
+            (overage-sku-required) or a SKU other than the counted one
+            (overage-sku-mismatch), or the note is over 500 characters
+            (overage-note-too-long).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://errors.inventory-storage.warehouse-systems.dev/overage-sku-required
+                title: "The count named no SKU for this overage: the approval must supply one"
+                status: 422
+                detail: approving a count overage requires the sku of the counted stock
+                instance: /count-overages/co-7d2f4a90-3b1c-4e58-9a06-1f8c5d3e2b47/decisions
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /reports/flow-accuracy:
     get:
       operationId: getFlowAccuracyReport
@@ -3500,6 +3817,14 @@ components:
       schema:
         type: string
         example: hu-3f6c1b0e-7a52-4d11-8c3e-0a9d5b7e2f64
+    CountOverageId:
+      name: id
+      in: path
+      required: true
+      description: The count overage's id (`co-<uuid>`).
+      schema:
+        type: string
+        example: co-7d2f4a90-3b1c-4e58-9a06-1f8c5d3e2b47
     BinId:
       name: binId
       in: path
@@ -4397,6 +4722,92 @@ components:
           description: The receipt line whose booking bounds the container.
           example: 1
 
+    CountOveragePage:
+      type: object
+      required: [items]
+      description: >
+        One keyset page of count overages (REST guideline section 3.3),
+        oldest first.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CountOverage"
+        nextCursor:
+          type: string
+          description: >
+            Opaque cursor of the next page, to be passed back unchanged as
+            `cursor`. Absent on the last page.
+
+    CountOverage:
+      type: object
+      required: [id, countId, binId, quantity, state, detectedAt]
+      description: >-
+        A surplus a cycle count found in a bin (ADR 0057): more physically
+        present than the records say. It is a claim awaiting a decision, not
+        stock: no usable-quantity read sees it until it is APPROVED.
+      properties:
+        id:
+          type: string
+          example: co-7d2f4a90-3b1c-4e58-9a06-1f8c5d3e2b47
+        countId:
+          type: string
+          description: The cycle count that found it; the overages of one count share it.
+          example: cc-5b1e0c7a-93d2-4f0e-a1f4-6c2d8e9b0a13
+        binId:
+          type: string
+          example: WH1-STOR-AMB-A01-01-01-A
+        sku:
+          type: string
+          description: >-
+            The SKU the count's breakdown named. Absent while the count named
+            none; an approval supplies it and the overage keeps it.
+          example: SKU-9
+        ownerRef:
+          type: string
+          description: Owner of the counted stock; absent for fleet-owned stock.
+        quantity:
+          type: integer
+          minimum: 1
+          description: The surplus, in eaches.
+        state:
+          type: string
+          enum: [OPEN, APPROVED, REJECTED]
+          description: OPEN until a decision settles it.
+        detectedAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        note:
+          type: string
+          description: The note of the decision.
+        stockUnitId:
+          type: string
+          description: The stock unit an approval booked; absent unless APPROVED.
+
+    CycleCountLine:
+      type: object
+      required: [sku, counted]
+      description: One SKU's share of a bin-wide cycle count.
+      properties:
+        sku:
+          type: string
+          minLength: 1
+          pattern: '\S'
+          example: SKU-1
+        ownerRef:
+          type: string
+          maxLength: 64
+          pattern: '^[A-Za-z0-9._-]*$'
+          description: Owner of the counted stock; absent for fleet-owned stock.
+        counted:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Physically counted quantity of this SKU and owner. Required; zero is valid.
+
     CycleCountRequest:
       type: object
       required: [countedQuantity]
@@ -4407,6 +4818,15 @@ components:
           minimum: 0
           description: Physically counted quantity at the bin. Zero is valid (an empty bin); negative is rejected. The field itself is required — omitting it (or sending null) is a 400, not an implicit zero.
           example: 9
+        lines:
+          type: array
+          description: >-
+            Optional per-SKU breakdown (ADR 0057). It must add up to
+            `countedQuantity` (422 `count-lines-mismatch`) and repeat no
+            (sku, ownerRef) (422 `duplicate-count-line`). Absent: the count is
+            one bin-wide quantity and an overage names no SKU.
+          items:
+            $ref: "#/components/schemas/CycleCountLine"
 
     CycleCountResult:
       type: object
@@ -4427,6 +4847,14 @@ components:
           type: boolean
           description: True if countedQuantity differed from systemQuantity.
           example: true
+        countId:
+          type: string
+          description: The id that links the overages this count recorded; present only when it recorded some (ADR 0057).
+        overages:
+          type: array
+          description: The OPEN count overages an overage count recorded, one per SKU of its breakdown (one naming no SKU without one).
+          items:
+            $ref: "#/components/schemas/CountOverage"
 
     FlowAccuracyReport:
       type: object
