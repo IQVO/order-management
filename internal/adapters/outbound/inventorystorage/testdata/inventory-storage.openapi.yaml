@@ -653,10 +653,13 @@ paths:
         draw from a different holding. This is what lets a failed physical
         pick be retried without stranding the order. The reservation
         expires automatically after a timeout if never confirmed or
-        revoked. Idempotent (best-effort) by (demandRef, sku, quantity):
-        retrying this call after a dropped response returns the existing
+        revoked. Idempotent by (demandRef, sku, quantity), and hard per
+        demandRef (ADR 0059): retrying this call after a dropped response,
+        or sending it twice at the same moment, returns the existing
         ACTIVE reservation for the same demandRef, SKU and quantity instead
-        of creating a second one (see REST_AUDIT.md's idempotency notes).
+        of creating a second one; the requests of one demandRef are
+        serialised by a transaction lock (see REST_AUDIT.md's idempotency
+        notes).
         One demandRef (e.g. an order) may hold several ACTIVE reservations
         at once -- one per line/SKU -- so a request for a different SKU or
         quantity under the same demandRef is always a new reservation.
