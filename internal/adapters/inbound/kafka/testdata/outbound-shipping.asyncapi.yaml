@@ -97,6 +97,7 @@ channels:
         oneOf:
           - $ref: '#/components/messages/LoadPlanned'
           - $ref: '#/components/messages/LoadDoorAssigned'
+          - $ref: '#/components/messages/LoadDoorUnassigned'
           - $ref: '#/components/messages/LoadingStarted'
           - $ref: '#/components/messages/LoadClosed'
           - $ref: '#/components/messages/LoadReopened'
@@ -133,6 +134,7 @@ channels:
         oneOf:
           - $ref: '#/components/messages/LoadPlanned'
           - $ref: '#/components/messages/LoadDoorAssigned'
+          - $ref: '#/components/messages/LoadDoorUnassigned'
           - $ref: '#/components/messages/LoadingStarted'
           - $ref: '#/components/messages/LoadClosed'
           - $ref: '#/components/messages/LoadReopened'
@@ -214,9 +216,11 @@ channels:
 
   warehouse.dock-scheduling.events:
     description: |
-      dock-scheduling's integration topic. This service consumes ONLY
+      dock-scheduling's integration topic. This service consumes
       `DockAppointmentBooked` with `direction=OUTBOUND` (DoorFromAppointment
-      policy: an appointment naming the load's cpt assigns the door).
+      policy: an appointment naming the load's cpt assigns the door), and
+      `DockAppointmentRescheduled` / `DockAppointmentCancelled`, which update
+      the local appointment copy and the PLANNED load bound to it (ADR 0016).
       `cpt_id` and `carrier_scac` are nullable — an appointment without a
       cpt names no load. PINNED from the producer's
       `origin/feature/service` (campaign spike Q5): re-verify against the
@@ -229,11 +233,22 @@ channels:
         `cpt_id` assigns the door to the open load of that (site, cpt,
         date, ship method), if one exists when the event arrives; a later
         appointment for the same cpt re-assigns and the change is published
-        as `LoadDoorAssigned` again.
+        as `LoadDoorAssigned` again. An appointment that arrives before its
+        load is kept, and planning the load assigns its door (ADR 0016).
+        A reschedule moves the copy to its new door and window and a cancel
+        marks it cancelled, each only when its version is newer (one for an
+        appointment never seen leaves a tombstone a late booking cannot
+        overwrite). A PLANNED load bound to the appointment follows: a
+        reschedule moves it (`LoadDoorAssigned`) or, out of its run,
+        unassigns it (`LoadDoorUnassigned`); a cancel unassigns it. A load
+        past PLANNED keeps its door.
       tags:
         - name: consumed
       message:
-        $ref: '#/components/messages/DockAppointmentBooked'
+        oneOf:
+          - $ref: '#/components/messages/DockAppointmentBooked'
+          - $ref: '#/components/messages/DockAppointmentRescheduled'
+          - $ref: '#/components/messages/DockAppointmentCancelled'
 
   warehouse.yard-management.events:
     description: |
@@ -336,6 +351,46 @@ components:
               door_code: D04
               appointment_id: appt-2211
               version: 2
+
+    LoadDoorUnassigned:
+      x-no-consumer-reason: "No integration consumer by design: the ADR 0005 type catalogue lists this type as analytics only; the service's own projector folds it from the analytics stream."
+      name: LoadDoorUnassigned
+      title: Load door unassigned
+      summary: A PLANNED load lost the door its appointment gave it (ADR 0016).
+      description: |
+        `type` =
+        `com.warehouse.wms.outbound-shipping.outboundload.LoadDoorUnassigned`;
+        subject and key = the load id. Raised only for a PLANNED load whose
+        appointment was cancelled (`reason` APPOINTMENT_CANCELLED) or
+        rescheduled to a window outside the load's run (APPOINTMENT_RESCHEDULED).
+        The load waits for another appointment; a load past PLANNED keeps
+        its door. Additive: a new type, nothing existing changes.
+      contentType: application/cloudevents+json
+      tags:
+        - name: outboundload
+      payload:
+        $ref: '#/components/schemas/LoadDoorUnassignedEvent'
+      examples:
+        - name: unassigned
+          summary: Appointment appt-2211 was cancelled; load-7f3a loses door D04.
+          payload:
+            specversion: '1.0'
+            id: 3f1d2c3b-4a5e-4b7c-8d9e-0a1b2c3d4e0b
+            source: /warehouse/outbound-shipping
+            type: com.warehouse.wms.outbound-shipping.outboundload.LoadDoorUnassigned
+            subject: load-7f3a
+            time: '2026-11-06T13:40:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:outbound-shipping:events:LoadDoorUnassigned:v1
+            data:
+              load_id: load-7f3a
+              site_id: SITE-1
+              cpt_id: cpt-1600
+              previous_door_code: D04
+              appointment_id: appt-2211
+              reason: APPOINTMENT_CANCELLED
+              unassigned_at: '2026-11-06T13:40:00Z'
+              version: 3
 
     LoadingStarted:
       x-no-consumer-reason: "pending: ADR 0005 names yard-management as the integration consumer, but yard-management declares no such consumer and has no handler for it on develop."
@@ -902,6 +957,67 @@ components:
               locationType: FLOOR
               role: Staging
 
+    DockAppointmentRescheduled:
+      name: DockAppointmentRescheduled
+      title: DockAppointmentRescheduled (consumed)
+      summary: dock-scheduling moved an appointment; the copy takes the new door and window.
+      description: |
+        Applied when `version` is newer than the copy's (ADR 0016); a PLANNED
+        load bound to the appointment moves to the new door, or loses it when
+        the new window is outside its run. The `previous_*` fields and `arrival_tolerance_minutes` are ignored.
+        Producer contract: dock-scheduling `apis/asyncapi.yaml` (pinned at
+        `contracts/dock-scheduling.asyncapi.yaml`).
+      contentType: application/cloudevents+json
+      tags:
+        - name: consumed
+      payload:
+        type: object
+        required: [specversion, id, source, type, datacontenttype, data]
+        properties:
+          type:
+            type: string
+            const: com.warehouse.wms.dock-scheduling.dockappointment.DockAppointmentRescheduled
+          data:
+            type: object
+            required: [appointment_id, site_id, door_code, version]
+            properties:
+              appointment_id: {type: string}
+              site_id: {type: string}
+              door_code: {type: string}
+              window_start: {type: string, format: date-time}
+              window_end: {type: string, format: date-time}
+              version: {type: integer}
+
+    DockAppointmentCancelled:
+      name: DockAppointmentCancelled
+      title: DockAppointmentCancelled (consumed)
+      summary: dock-scheduling cancelled an appointment; the copy is marked cancelled.
+      description: |
+        Applied when `version` is newer than the copy's (ADR 0016); an unknown
+        appointment leaves a cancelled tombstone. A cancelled copy never gives
+        a door to a load planned later, and a PLANNED load bound to it loses
+        the door. `reason`
+        is free text (the producer adds values); it is not interpreted.
+      contentType: application/cloudevents+json
+      tags:
+        - name: consumed
+      payload:
+        type: object
+        required: [specversion, id, source, type, datacontenttype, data]
+        properties:
+          type:
+            type: string
+            const: com.warehouse.wms.dock-scheduling.dockappointment.DockAppointmentCancelled
+          data:
+            type: object
+            required: [appointment_id, site_id, version]
+            properties:
+              appointment_id: {type: string}
+              site_id: {type: string}
+              door_code: {type: string}
+              reason: {type: string}
+              version: {type: integer}
+
     DockAppointmentBooked:
       name: DockAppointmentBooked
       title: DockAppointmentBooked (consumed)
@@ -1126,6 +1242,32 @@ components:
                 site_id: {type: string}
                 door_code: {type: string}
                 appointment_id: {type: string}
+                version: {type: integer, minimum: 1}
+
+    LoadDoorUnassignedEvent:
+      allOf:
+        - $ref: '#/components/schemas/CloudEventEnvelope'
+        - type: object
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wms.outbound-shipping.outboundload.LoadDoorUnassigned
+            dataschema:
+              type: string
+              const: urn:warehouse:outbound-shipping:events:LoadDoorUnassigned:v1
+            data:
+              type: object
+              required: [load_id, site_id, cpt_id, previous_door_code, appointment_id, reason, unassigned_at, version]
+              properties:
+                load_id: {type: string}
+                site_id: {type: string}
+                cpt_id: {type: string}
+                previous_door_code: {type: string}
+                appointment_id: {type: string}
+                reason:
+                  type: string
+                  description: APPOINTMENT_CANCELLED or APPOINTMENT_RESCHEDULED; read as free text.
+                unassigned_at: {type: string, format: date-time}
                 version: {type: integer, minimum: 1}
 
     LoadingStartedEvent:

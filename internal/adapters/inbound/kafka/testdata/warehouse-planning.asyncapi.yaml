@@ -73,8 +73,9 @@ info:
     (fulfillment-execution, topic `warehouse.fulfillment.events`, group
     `OBSERVED_CAPACITY_CONSUMER_GROUP`) keeps a local observed-capacity read
     model current that feeds an ADVISORY planned-versus-observed variance; it
-    never changes a planned capacity and is attributed to the configured site
-    (`DEMAND_SITE_ID`). Both consumers dead-letter unusable payloads to
+    never changes a planned capacity and is attributed to the event's optional
+    `site_id`, or to the configured fallback site (`DEMAND_SITE_ID`) when the
+    event carries none (ADR 0028). Both consumers dead-letter unusable payloads to
     `<topic>.dlq`.
 
     **Consumed (ADR 0022).** labor-performance's `LaborStandardDefined` and
@@ -405,6 +406,10 @@ channels:
       description: |
         Consumed by this service into a LOCAL observed-capacity read model
         (`observed_capacity`, one row per location + process type + minute; additive).
+        The location is the event's optional `data.site_id` (surrounding space trimmed), or the
+        configured fallback site `DEMAND_SITE_ID` when it is absent or blank (ADR 0028, which
+        supersedes ADR 0017 decision 3 for completions; rows written before it stay under the
+        fallback site and are not rewritten).
         It feeds the ADVISORY planned-versus-observed variance
         (`GET /capacity-plans/{id}/variance`, `get_capacity_plan_variance`); it never
         changes a planned capacity and never republishes a plan. The idempotency claim on
@@ -2917,6 +2922,14 @@ components:
         task_id:
           type: string
           description: Must equal the CloudEvents `subject`; a mismatch or a blank value is dead-lettered.
+        site_id:
+          type: string
+          description: >-
+            Optional. The site the task's work was done at (fulfillment-execution's ADR 0070; omitted
+            when the producer knows no site). The completion is attributed to it (surrounding space
+            trimmed); when it is absent, null or blank the configured fallback `DEMAND_SITE_ID` is used
+            (ADR 0028). A capacity plan sees the completion only when its `location` equals this code.
+          example: "WH1"
         task_type:
           type: string
           description: The process step (PICK, PACK, ...); upper-cased to form the read model's process_type.
