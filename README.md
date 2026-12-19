@@ -631,8 +631,8 @@ cyclop/gocognit/nestif/funlen only), **`test`** (+ coverage gate), **`bdd`**
 **`evals-tests`** (MCP evals E1–E3), **`integration`**
 (`-tags=integration` Kafka and Postgres adapter suites; every test boots its
 own Testcontainers broker/database, so the job needs only Docker — no
-`services:` container, no `DATABASE_URL`), **`mutation-fast`** (gremlins on
-`./internal/domain/order`, thresholds pinned in `.gremlins.yaml`) with the
+`services:` container, no `DATABASE_URL`), **`mutation-fast`** (gremlins once per
+`MUTATION_FAST_PKGS` package, `order` and `releaseconfirmation`; thresholds pinned in `.gremlins.yaml`) with the
 exhaustive weekly **`mutation`** run on schedule, **`vuln`**
 (govulncheck), **`api-lint`** (Spectral on `apis/openapi.yaml` and
 `apis/asyncapi.yaml`), **`arch-test`** (arch-go fitness tests in

@@ -14,7 +14,7 @@ re-measured on 2026-11-15, after the documentation-derived scenarios.
 
 ```mermaid
 flowchart TB
-  M["Mutation (gremlins)<br/>internal/domain/order on every push<br/>internal/domain weekly"]
+  M["Mutation (gremlins)<br/>order and releaseconfirmation, one run each, on every push<br/>internal/domain weekly"]
   C["Contract (Schemathesis)<br/>apis/openapi.yaml vs a live cmd/order on real Postgres (ADR 0055)"]
   E["MCP evals E1-E3<br/>13 Gherkin scenarios + conformance + governance"]
   B["BDD (godog)<br/>23 feature files, 181 scenario definitions, 212 executed"]
@@ -37,7 +37,7 @@ Source: `features/*.feature`, `**/*_test.go`, `.github/workflows/ci.yml`, `Makef
 | `make arch-test` | `go test ./internal/architecture/... -v` | Go only |
 | `make integration` | `go vet -tags=integration ./...` then `go test -tags=integration ./... -race -count=1` | Docker (each test starts its own containers) |
 | `make contract` | `./scripts/contract-test.sh` | `st` from `schemathesis==4.28.0`, a free port (default `18084`) |
-| `make mutation-fast` | `gremlins unleash ./internal/domain/order` | `gremlins` v0.6.0 |
+| `make mutation-fast` | `gremlins unleash` per package of `MUTATION_FAST_PKGS` (`./internal/domain/order`, `./internal/domain/releaseconfirmation`) | `gremlins` v0.6.0 |
 | `make mutation` | `gremlins unleash ./internal/domain --workers 1 --timeout-coefficient 30` | `gremlins` v0.6.0; slow |
 | `make vuln` | `govulncheck ./...` | `govulncheck` |
 | `make chart-test` | `bash charts/order-management/tests/render_test.sh` then `python3 charts/order-management/tests/test_service_selectors.py` | `helm`, Python 3 with PyYAML |
@@ -189,10 +189,26 @@ type with exactly the documented properties).
 
 Thresholds live in `.gremlins.yaml`: **efficacy 97**, **mutant-coverage
 99**, with `workers: 1` and `timeout-coefficient: 30`. gremlins fails when
-the measured value is less than or equal to the threshold. The last
-recorded run (2026-10-10, `./internal/domain/order`) measured 137 killed,
-3 lived, 1 not covered: efficacy 97.86 %, mutant coverage 99.29 %. The
-three survivors are listed as accepted near-equivalents in the README.
+the measured value is less than or equal to the threshold. `make mutation-fast` and the
+`mutation-fast` job run gremlins once per package of `MUTATION_FAST_PKGS`
+(every class-A package). Measured for the model-based wave (`MUTATION.md`):
+`./internal/domain/order` 138 killed, 3 lived, 1 not covered (efficacy
+97.87 %, mutant coverage 99.30 %); `./internal/domain/releaseconfirmation`
+15 killed, 0 lived (100 % / 100 %). The three survivors are accepted
+near-equivalents, listed in `MUTATION.md` and the README.
+
+## Model-based tests
+
+`PBT.md` (section "Model-based coverage") classifies every domain package and
+lists its property tests, following the fleet rule
+`.claude/rules/fleet/property-and-fuzz-testing.md`. The model-based rapid tests
+(`TestPropOrderLifecycleMatchesTheModel`, `TestPropReleaseConfirmationStateMachine`,
+`TestPropOrderServiceMatchesTheModel`) each run random command sequences against
+an independent model and check every return, error, event and invariant, with a
+coverage twin (`TestPropOrderModelCoverage`, `TestPropReleaseConfirmationModelCoverage`,
+`TestPropOrderServiceModelCoverage`) that fails when an action never ran; they
+are what `mutation-fast` measures. `make prop` runs every property test at 1000
+checks per property (only the packages that import rapid).
 
 ## Architecture fitness tests (`internal/architecture`)
 
@@ -280,7 +296,7 @@ sends the row on a context without that span, and the consumed message's
 | `contract` | `scripts/contract-test.sh` | every push and PR |
 | `evals-tests` | `go test ./internal/adapters/inbound/mcp/... -race -run '^TestEval\|^TestMCPEvalSuite' -v` | every push and PR |
 | `integration` | `go vet -tags=integration ./...`, `go test -tags=integration ./... -race -count=1` | every push and PR |
-| `mutation-fast` | `gremlins unleash ./internal/domain/order` | every push and PR |
+| `mutation-fast` | `make mutation-fast`: `gremlins unleash` per `MUTATION_FAST_PKGS` package (`order`, `releaseconfirmation`) | every push and PR |
 | `vuln` | govulncheck v1.8.0 | every push and PR |
 | `api-lint` | Spectral on `apis/openapi.yaml`, `apis/openapi-reports.yaml` and `apis/asyncapi.yaml` | every push and PR |
 | `arch-test` | `go test ./internal/architecture/... -v` | every push and PR |
