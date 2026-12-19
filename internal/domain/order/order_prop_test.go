@@ -43,6 +43,14 @@ type orderHarness struct {
 	site         string // "" = none assigned
 	resvSeq      int
 	prev         []order.LineStatus
+	// intake attributes, promise summary and OCC version (see order_model_prop_test.go)
+	held    bool
+	shipBy  *time.Time
+	version int
+	promise propPromise
+	groups  []order.PromiseGroup
+	cov     *orderCoverage
+	forced  int // line number the next pick must return (set by advance), 0 = draw
 }
 
 func newOrderHarness(t *rapid.T) *orderHarness {
@@ -60,7 +68,7 @@ func newOrderHarness(t *rapid.T) *orderHarness {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	h := &orderHarness{t: t, o: o, allowPartial: partial, lines: make([]propLine, n)}
+	h := &orderHarness{t: t, o: o, allowPartial: partial, lines: make([]propLine, n), version: 1}
 	for i := range h.lines {
 		h.lines[i].status = order.LinePending
 	}
@@ -69,6 +77,10 @@ func newOrderHarness(t *rapid.T) *orderHarness {
 
 // pick draws a line number, including the two out-of-range ones (0 and n+1).
 func (h *orderHarness) pick() int {
+	if no := h.forced; no > 0 {
+		h.forced = 0
+		return no
+	}
 	return rapid.IntRange(0, len(h.lines)+1).Draw(h.t, "lineNo")
 }
 
@@ -402,42 +414,25 @@ func (h *orderHarness) check() {
 		h.checkLine(i, l)
 	}
 	h.checkDerived()
-	if h.o.ID() != "ord-prop" || h.o.AllowPartialShipment() != h.allowPartial || h.o.Version() != 1 {
+	if h.o.ID() != "ord-prop" || h.o.AllowPartialShipment() != h.allowPartial || h.o.Version() != h.version {
 		h.t.Fatalf("identity drifted: id=%s partial=%v version=%d", h.o.ID(), h.o.AllowPartialShipment(), h.o.Version())
 	}
 	if s := h.o.FulfillmentSiteID(); (s == nil) != (h.site == "") || (s != nil && string(*s) != h.site) {
 		h.t.Fatalf("fulfillment site = %v, model %q (immutable once set)", s, h.site)
 	}
+	h.checkIntakeAndPromise()
+	h.checkRoundTrip()
+	h.cov.observe(h.o)
 }
 
 // TestPropOrderLifecycleMatchesTheModel drives random sequences of every Order
-// operation (including out-of-range line numbers) against an independent model of
-// the line lifecycle and compares errors, line states, reservation ids, recorded
-// allocations, the derived order status and the ship-complete / cancel guards after
-// every step.
+// command (including out-of-range line numbers and commands that are illegal in the
+// current state) against an independent model of the line lifecycle and compares
+// errors, line states, reservation ids, recorded allocations, the derived order
+// status, the ship-complete / cancel guards, the intake attributes, the promise
+// summary and the Rehydrate round trip after every step.
 func TestPropOrderLifecycleMatchesTheModel(t *testing.T) {
-	rapid.Check(t, func(t *rapid.T) {
-		h := newOrderHarness(t)
-		h.prev = make([]order.LineStatus, len(h.lines))
-		for i := range h.prev {
-			h.prev[i] = order.LinePending
-		}
-		t.Repeat(map[string]func(*rapid.T){
-			"allocate":         func(*rapid.T) { h.allocate() },
-			"retryAllocate":    func(*rapid.T) { h.retryAllocate() },
-			"markBackordered":  func(*rapid.T) { h.markBackordered() },
-			"loseReservation":  func(*rapid.T) { h.loseReservation() },
-			"reconfirm":        func(*rapid.T) { h.reconfirm() },
-			"recordAllocation": func(*rapid.T) { h.recordAllocations() },
-			"release":          func(*rapid.T) { h.release() },
-			"ship":             func(*rapid.T) { h.ship() },
-			"shipAll":          func(*rapid.T) { h.shipAll() },
-			"cancel":           func(*rapid.T) { h.cancel() },
-			"ensureReleasable": func(*rapid.T) { h.ensureReleasable() },
-			"assignSite":       func(*rapid.T) { h.assignSite() },
-			"":                 func(*rapid.T) { h.check() },
-		})
-	})
+	rapid.Check(t, func(t *rapid.T) { runOrderModel(t, nil) })
 }
 
 func drawCallerLines(t *rapid.T) []*order.OrderLine {

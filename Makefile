@@ -113,6 +113,10 @@ bdd:
 arch-test:
 	$(GO) test ./internal/architecture/... -v
 
+# Every class-A (stateful aggregate) domain package; keep in step with the
+# mutation-fast job in .github/workflows/ci.yml (PBT.md "Model-based coverage").
+MUTATION_FAST_PKGS := ./internal/domain/order ./internal/domain/releaseconfirmation
+
 mutation-fast:
 	@if ! command -v gremlins >/dev/null 2>&1; then \
 		echo "gremlins is not installed."; \
@@ -120,7 +124,7 @@ mutation-fast:
 		echo "  go install github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION)"; \
 		exit 1; \
 	fi
-	gremlins unleash ./internal/domain/order
+	for p in $(MUTATION_FAST_PKGS); do gremlins unleash "$$p" || exit 1; done
 
 mutation:
 	@if ! command -v gremlins >/dev/null 2>&1; then \
