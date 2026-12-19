@@ -105,3 +105,5 @@ Class A count: 2 (`order`, `releaseconfirmation`). Both are mutated on every PR 
 | ConfirmShipment ignores an already processed event id | `TestPropOrderServiceMatchesTheModel` |
 
 Two use-case mutations survive the service model and are equivalent at the service boundary (see Observations): dropping `CancelOrder`'s `EnsureCancellable` pre-check, and inverting `o.AllowPartialShipment()` in `reconfirmBeforeRelease`.
+
+- cloudevents.Decode tolerates member order and numbers beyond float64 inside `data` (harness-template decision 0003): the SDK failed the envelope, dropped the members after `data` or cut `data` short, so a valid event was rejected as not-a-CloudEvent. `cloudevents_order_test.go` pins it.
