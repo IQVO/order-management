@@ -11,10 +11,10 @@ description: "ADR 0058 — additively extends the integration payload of OrderAl
 
 ## Status
 
-Proposed — implemented by the change that introduces this record. Additive on a
+Accepted — implemented by the change that introduces this record. Additive on a
 v1 payload, like ADR [0008](./0008-fulfillment-class-demand-shape-classifier.md) (`fulfillment_class`),
 [0017](./0017-per-shipment-group-promising.md) (per-line promise) and [0050](./0050-allocation-events-carry-the-orders-fulfillment-site.md)
-(`site_id`): field names, shapes and the `dataschema` stay as they are.
+(`site_id`): field names, shapes and the `dataschema` stay as they are. Implemented on `develop` (status updated 2026-12-18 from Proposed; see commit b6b651c).
 
 ## Context
 
