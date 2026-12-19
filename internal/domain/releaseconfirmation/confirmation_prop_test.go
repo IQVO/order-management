@@ -25,9 +25,11 @@ type confirmationModel struct {
 }
 
 type confirmationHarness struct {
-	t *rapid.T
-	c releaseconfirmation.Confirmation
-	m confirmationModel
+	t        *rapid.T
+	c        releaseconfirmation.Confirmation
+	m        confirmationModel
+	released time.Time
+	cov      *confirmationCoverage
 }
 
 func (h *confirmationHarness) confirm() {
@@ -84,6 +86,8 @@ func (h *confirmationHarness) check() {
 	if h.c.State() != h.m.state || !sameTime(h.c.ConfirmedAt(), h.m.confirmedAt) || !sameTime(h.c.UnconfirmedAt(), h.m.unconfirmedAt) {
 		h.t.Fatalf("row = (%s, %v, %v), model (%s, %v, %v)", h.c.State(), h.c.ConfirmedAt(), h.c.UnconfirmedAt(), h.m.state, h.m.confirmedAt, h.m.unconfirmedAt)
 	}
+	h.checkIdentity()
+	h.cov.observe(h.c.State())
 	snap := releaseconfirmation.Snapshot{
 		OrderID: h.c.OrderID(), LineNo: h.c.LineNo(), WorkUnitID: h.c.WorkUnitID(), PathID: h.c.PathID(),
 		ReleasedAt: h.c.ReleasedAt(), State: h.c.State(), ConfirmedAt: h.c.ConfirmedAt(), UnconfirmedAt: h.c.UnconfirmedAt(),
@@ -105,20 +109,7 @@ func (h *confirmationHarness) check() {
 // the first confirmation time, a late confirmation keeps the unconfirmed audit time, only a
 // PENDING line can become UNCONFIRMED (once), Overdue is "pending and strictly before".
 func TestPropReleaseConfirmationStateMachine(t *testing.T) {
-	rapid.Check(t, func(t *rapid.T) {
-		released := propTime(rapid.IntRange(0, 5).Draw(t, "released"))
-		c, err := releaseconfirmation.NewPending("o-1", 2, "wu-1", "pick", released)
-		if err != nil {
-			t.Fatalf("NewPending: %v", err)
-		}
-		h := &confirmationHarness{t: t, c: c, m: confirmationModel{state: releaseconfirmation.StatePending}}
-		t.Repeat(map[string]func(*rapid.T){
-			"confirm":         func(*rapid.T) { h.confirm() },
-			"markUnconfirmed": func(*rapid.T) { h.markUnconfirmed() },
-			"overdue":         func(*rapid.T) { h.overdue() },
-			"":                func(*rapid.T) { h.check() },
-		})
-	})
+	rapid.Check(t, func(t *rapid.T) { runConfirmationModel(t, nil) })
 }
 
 // TestPropReleaseConfirmationRejectsInvalidIdentity: NewPending and Rehydrate reject, with
