@@ -297,11 +297,13 @@ jobs:
   # ============================================================
   # CLASSIFICATION: TEST-QUALITY SENSOR (mutation testing, fast subset)
   # Fast, BLOCKING test-quality sensor: runs on every push/PR. Subset:
-  # the order aggregate only, so it stays fast enough to gate the build.
+  # every class-A (stateful aggregate) domain package, one gremlins run per
+  # package so a weak package cannot hide behind a strong one (PBT.md
+  # "Model-based coverage"; same list as `make mutation-fast`).
   # ============================================================
   mutation-fast:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -309,8 +311,13 @@ jobs:
           go-version-file: go.mod
       - name: Install gremlins
         run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
-      - name: Mutation testing (fast subset — order aggregate)
-        run: gremlins unleash ./internal/domain/order
+      - name: Mutation testing (fast subset — every class-A aggregate package)
+        run: |
+          for p in ./internal/domain/order ./internal/domain/releaseconfirmation; do
+            echo "::group::gremlins unleash $p"
+            gremlins unleash "$p" || exit 1
+            echo "::endgroup::"
+          done
 
   # ============================================================
   # CLASSIFICATION: SECURITY SCANNER (dependency / stdlib CVEs)
