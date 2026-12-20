@@ -4,7 +4,9 @@
 #
 # Discovered automatically: gremlins looks for `.gremlins.yaml` at the Go module
 # root. Both CI mutation jobs pick it up:
-#   - `mutation-fast` (every push/PR) -> gremlins unleash ./internal/domain/order
+#   - `mutation-fast` (every push/PR) -> make mutation-fast: one gremlins unleash
+#     per package of the Makefile's MUTATION_FAST_PKGS (./internal/domain/order,
+#     ./internal/domain/releaseconfirmation; MUTATION.md has the numbers)
 #   - `mutation`      (schedule/dispatch) -> gremlins unleash ./internal/domain
 #
 # Re-measured on 2026-09-13 with gremlins v0.6.0 (workers 1,

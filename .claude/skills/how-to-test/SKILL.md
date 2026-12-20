@@ -37,21 +37,19 @@ assert nothing.
 
 This repo's `.gremlins.yaml` sets `efficacy`/`mutant-coverage` as a floor
 gremlins fails on if the MEASURED score is `<=` the threshold. As of the
-current baseline (re-measured 2026-09-13 after ADR-0014's
-`promise_policy.go`/`promise_basis.go` additions shifted the mutant
-population from 53 to 67 mutants on `internal/domain/order`): 67 mutants,
-killed 50 / lived 6 / not covered 11, efficacy 89.29%, mutant-coverage
-83.58% — the gate is pinned at `efficacy: 89` / `mutant-coverage: 83`,
-strictly below the measured value so a 100%-clean run doesn't accidentally
+current baseline (`MUTATION.md`, one `gremlins unleash` per package of
+`MUTATION_FAST_PKGS`): `internal/domain/order` 142 mutants, killed 138 /
+lived 3 / not covered 1, efficacy 97.87%, mutant-coverage 99.30%;
+`internal/domain/releaseconfirmation` 15 / 0 / 0, 100% / 100% — the gate
+is pinned at `efficacy: 97` / `mutant-coverage: 99`, strictly below the measured value so a 100%-clean run doesn't accidentally
 fail the "<=" comparison. When you deliberately lower coverage of a
 package (rare, but happens when removing dead code), you may need to
 lower the threshold in the SAME PR with a dated comment explaining why —
 never silently; a future reader needs to know the drop was intentional,
-not a regression that slipped through. Read the dated comment at the top
-of `.gremlins.yaml` itself — it documents exactly why the 6 lived + 11
-uncovered mutants (boundary conditionals in `promise.go`'s lead-time
-fallbacks and `promise_policy.go`'s basis-selection branches) are tracked
-as follow-up rather than chased immediately.
+not a regression that slipped through. Read the dated comments in `.gremlins.yaml` and `MUTATION.md` — they
+document the three accepted near-equivalent survivors
+(`path_selection.go:130`, `path_selection.go:132`, `promise.go:75`) and
+why they are not chased.
 
 ## Three real pitfalls that have each cost a real CI failure in this fleet
 
@@ -93,18 +91,17 @@ reachable edge case, but don't chase the mutant on the unreachable side.
 ## Diagnosing a `mutation-fast` CI failure: diff against develop, don't chase every LIVED line
 
 ```bash
-gremlins unleash ./internal/domain/order          # on your branch
-git stash && git checkout origin/develop -- . && gremlins unleash ./internal/domain/order   # baseline
+gremlins unleash ./internal/domain/<pkg>    # on your branch: the MUTATION_FAST_PKGS package that failed (order, releaseconfirmation)
+git stash && git checkout origin/develop -- . && gremlins unleash ./internal/domain/<pkg>   # baseline
 ```
 
 Only entries NEW on your branch are your regression. This repo's own
-`.gremlins.yaml` documents its currently-accepted survivor set (the 6
-lived + 11 not-covered mutants noted above) — confirming the survivor SET
+`MUTATION.md` documents its currently-accepted survivor set (the 3 lived
++ 1 not-covered mutants of `order` noted above) — confirming the survivor SET
 is unchanged from `origin/develop`, not just that the percentage cleared
 the `.gremlins.yaml` gate, is the real proof a fix didn't just get lucky
-on the threshold. This repo has no separate `MUTATION.md` triage file
-yet; the survivor rationale lives directly in `.gremlins.yaml`'s header
-comment — keep it updated there if you touch the threshold.
+on the threshold. Keep `MUTATION.md` and the `.gremlins.yaml` comment updated if you touch
+the threshold.
 
 ## Kafka/Postgres integration tests: testcontainers, never a skip-gate
 
