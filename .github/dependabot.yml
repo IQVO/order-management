@@ -70,6 +70,10 @@ updates:
       - "dependencies"
       - "npm"
       - "docs"
+    # sass 2 cannot install: docusaurus-plugin-sass (all releases) peers sass ^1.30.0.
+    ignore:
+      - dependency-name: "sass"
+        update-types: ["version-update:semver-major"]
     groups:
       npm-minor-and-patch:
         applies-to: version-updates
