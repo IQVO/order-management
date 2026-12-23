@@ -38,7 +38,7 @@ import Translate from "@docusaurus/Translate";
 
 
 
-Intake — the ReceiveOrder use case. Validates every requested line (SKU non-empty, quantity > 0), mints an `OrderId`, and persists the order in `Received` status, publishing `OrderReceived` unconditionally.
+Intake — the ReceiveOrder use case. Validates every requested line (SKU non-empty, quantity &gt; 0), mints an `OrderId`, and persists the order in `Received` status, publishing `OrderReceived` unconditionally.
 
 Immediately afterward, in the SAME call, this service attempts allocation-then-release: it reserves stock per line via inventory-storage's `POST /reservations` (see the Allocation tag), and for every line that ends up `Allocated` and eligible under BR3 (see below), releases it — announced via the enriched `OrderAllocated` / `OrderPartiallyAllocated` Kafka events, never a second synchronous call. If that implicit allocation attempt hits a hard (non-business) failure, this endpoint still returns `201`: the order genuinely was received, and a caller expressing "place an order" must never be told that failed just because an internal, best-effort next step could not complete. The returned body reflects whatever the allocation pass actually achieved.
 
