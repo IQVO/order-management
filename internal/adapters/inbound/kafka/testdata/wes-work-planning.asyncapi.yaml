@@ -483,8 +483,45 @@ channels:
           - $ref: "#/components/messages/StockReserved"
           - $ref: "#/components/messages/ReservationRevoked"
 
+  warehouse.material-flow-control.events:
+    description: >-
+      material-flow-control's integration topic, CONSUMED by this service
+      (owned by that bounded context; listed here read-only for orientation,
+      mirroring its own apis/asyncapi.yaml). Key = `<subsystem_kind>/<subsystem_id>`
+      for the capacity snapshot. This service consumes only
+      SubsystemCapacityChanged (ADR-0052) and commits past every other type on
+      the topic.
+    publish:
+      operationId: consumeAutomationCapacityEvents
+      summary: Keep the automation capacity read model current.
+      description: >-
+        A dedicated consumer reads this topic under the stable consumer group
+        `AUTOMATION_CAPACITY_CONSUMER_GROUP`, only when
+        `AUTOMATION_CAPACITY_MODE` is `observe` or `enforce` (default off: no
+        consumer and no read of the topic). It claims the CloudEvents `id` and
+        stores the snapshot in ONE transaction. A message that is not a valid
+        CloudEvent is WARN-logged and skipped; a payload that can never be
+        applied is dead-lettered at once to
+        `warehouse.material-flow-control.events.dlq`, any other failure is
+        retried and then dead-lettered.
+      message:
+        oneOf:
+          - $ref: "#/components/messages/SubsystemCapacityChanged"
+
 components:
   messages:
+    SubsystemCapacityChanged:
+      name: SubsystemCapacityChanged
+      title: Subsystem capacity changed (consumed)
+      summary: The aggregated capacity of the AMR fleet, an AS/RS or a station changed.
+      description: >-
+        `type` =
+        `com.warehouse.wes.material-flow-control.subsystemcapacity.SubsystemCapacityChanged`.
+        material-flow-control's own contract is authoritative; restated here
+        are the fields this consumer reads.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: "#/components/schemas/SubsystemCapacityChangedEvent"
     WorkUnitCreated:
       name: WorkUnitCreated
       title: Work Unit Created
@@ -1625,6 +1662,31 @@ components:
       payload:
         $ref: "#/components/schemas/ProductPackLevelMeasuredEvent"
   schemas:
+    SubsystemCapacityChangedEvent:
+      type: object
+      required: [specversion, id, source, type, data]
+      properties:
+        specversion: {type: string, const: "1.0"}
+        id: {type: string}
+        source: {type: string}
+        type:
+          type: string
+          const: com.warehouse.wes.material-flow-control.subsystemcapacity.SubsystemCapacityChanged
+        data:
+          type: object
+          required: [subsystem_kind, subsystem_id, status, units_total, units_available, open_work, capacity_per_hour, buffer_limit, occupied, queue_depth, measured_at]
+          properties:
+            subsystem_kind: {type: string, enum: [AMR_FLEET, ASRS, STATION]}
+            subsystem_id: {type: string}
+            status: {type: string, enum: [AVAILABLE, DEGRADED, UNAVAILABLE]}
+            units_total: {type: integer, minimum: 0}
+            units_available: {type: integer, minimum: 0}
+            open_work: {type: integer, minimum: 0}
+            capacity_per_hour: {type: integer, minimum: 0}
+            buffer_limit: {type: integer, minimum: 0}
+            occupied: {type: integer, minimum: 0}
+            queue_depth: {type: integer, minimum: 0}
+            measured_at: {type: string, format: date-time}
     CloudEventBase:
       type: object
       title: CloudEvent 1.0 context attributes
