@@ -848,6 +848,25 @@ components:
               planned_heads: 6
               planned_rate: 95.5
               planned_hours: 8
+        - name: workforceShiftPlanCommittedScheduledShift
+          summary: The same plan once the producer also names the workforce-scheduling shift (scheduled_shift_id next to the legacy shift_id).
+          payload:
+            specversion: "1.0"
+            id: 0b8e3c5a-6d1f-4e2a-9c7b-3f4a5b6c7d8e
+            source: /warehouse/workforce-management
+            type: com.warehouse.wes.workforce-management.shiftplan.ShiftPlanCommitted
+            subject: pick-a
+            time: "2026-10-06T09:00:00Z"
+            datacontenttype: application/json
+            dataschema: urn:warehouse:workforce-management:events:ShiftPlanCommitted:v1
+            data:
+              building_id: WH1
+              shift_id: shift-2026-10-06-day
+              scheduled_shift_id: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"
+              path_id: pick-a
+              planned_heads: 6
+              planned_rate: 95.5
+              planned_hours: 8
 
     TaskCompleted:
       name: TaskCompleted
@@ -2226,6 +2245,21 @@ components:
                   type: string
                 shift_id:
                   type: string
+                  description: >-
+                    The legacy shift key. Decoded and not stored: the LaborPlanObserved view
+                    is keyed by `path_id` alone.
+                scheduled_shift_id:
+                  type: string
+                  minLength: 1
+                  description: >-
+                    OPTIONAL and additive. The opaque, immutable id (a UUIDv7 string, never empty)
+                    of the workforce-scheduling shift, sent next to the legacy `shift_id` when the
+                    producer knows it, omitted otherwise (never null, never empty). This service
+                    does not read, store or forward it. It is tolerant, not strict: a value of
+                    another JSON type, an empty string or a value equal to `shift_id` gives the
+                    outcome the legacy fields alone give; only a document nested beyond 10000
+                    levels is refused (as any document is).
+                  example: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"
                 path_id:
                   type: string
                   description: Key of the LaborPlanObserved view.
