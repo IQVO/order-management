@@ -27,8 +27,6 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
-	"go.opentelemetry.io/otel/trace"
 
 	"github.com/claudioed/order-management/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/order-management/internal/domain/shared"
@@ -116,6 +114,15 @@ type releasedLineData struct {
 	PromiseCptId     string `json:"promise_cpt_id,omitempty"`
 	PromiseBasis     string `json:"promise_basis,omitempty"`
 	PromiseCutoffAt  string `json:"promise_cutoff_at,omitempty"`
+	// Allocations is ADR 0058's additive optional member, omitted when empty.
+	Allocations []allocationDetailData `json:"allocations,omitempty"`
+}
+
+// allocationDetailData is one draw of the line's reservation (ADR 0058).
+type allocationDetailData struct {
+	BinID       string `json:"bin_id"`
+	ContainerID string `json:"container_id,omitempty"`
+	Quantity    int    `json:"quantity"`
 }
 
 // allocationData is the `data` payload shape for both OrderAllocated and
@@ -212,12 +219,24 @@ func NewWriterForTopic(topic string, brokers ...string) *kafkago.Writer {
 	}
 }
 
+func toAllocationData(in []shared.LineAllocation) []allocationDetailData {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]allocationDetailData, len(in))
+	for i, a := range in {
+		out[i] = allocationDetailData{BinID: a.BinID, ContainerID: a.ContainerID, Quantity: a.Quantity}
+	}
+	return out
+}
+
 func toReleasedLineData(lines []shared.ReleasedLine) []releasedLineData {
 	out := make([]releasedLineData, 0, len(lines))
 	for _, l := range lines {
 		rl := releasedLineData{
 			LineNo: l.LineNo, SKU: l.SKU.String(), PathID: l.PathID.String(), GiftWrap: l.GiftWrap,
 			FulfillmentClass: l.FulfillmentClass,
+			Allocations:      toAllocationData(l.Allocations),
 		}
 		if l.PromiseCptId != nil {
 			rl.PromiseCptId = *l.PromiseCptId
@@ -343,11 +362,13 @@ func (p *Publisher) Encode(ctx context.Context, event shared.DomainEvent) (Encod
 	return Encoded{Topic: Topic, EventType: enc.ceTyp, Key: enc.key, Value: enc.value, Headers: headers}, true, nil
 }
 
-// Publish forwards event onto Kafka directly (no outbox) — used when the
-// service runs without Postgres (EVENT_PUBLISHER=kafka with no
-// DATABASE_URL). It is Encode's logic plus the actual broker write,
-// unchanged in observable behaviour from before the outbox refactor: one
-// producer span per call, header injection from that span's context, and
+// Publish forwards event onto Kafka directly, bypassing the outbox. No
+// runtime wiring calls it: since ADR 0055 every EVENT_PUBLISHER=kafka
+// publish goes through the transactional outbox and is written by
+// RelaySink.Send. Publish stays as the direct-write reference that
+// RelaySink's span is tested against: Encode's logic plus the actual
+// broker write, one producer span per call (shared options, see
+// producerSpanOptions), header injection from that span's context, and
 // the call's error recorded on the span before it is returned.
 func (p *Publisher) Publish(ctx context.Context, event shared.DomainEvent) error {
 	enc, ok, err := encodeEvent(event)
@@ -358,16 +379,7 @@ func (p *Publisher) Publish(ctx context.Context, event shared.DomainEvent) error
 		return nil
 	}
 
-	ctx, span := otel.Tracer(tracerName).Start(ctx, spanName,
-		trace.WithSpanKind(trace.SpanKindProducer),
-		trace.WithAttributes(
-			semconv.MessagingSystemKafka,
-			semconv.MessagingDestinationName(Topic),
-			semconv.MessagingOperationName("publish"),
-			semconv.MessagingMessageID(enc.id),
-			semconv.CloudEventsEventType(enc.ceTyp),
-		),
-	)
+	ctx, span := otel.Tracer(tracerName).Start(ctx, spanName, producerSpanOptions(Topic, enc.ceTyp, enc.id)...)
 	defer span.End()
 
 	// Inject after starting the span so the headers carry *this* span as the

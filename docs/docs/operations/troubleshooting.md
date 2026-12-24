@@ -20,7 +20,7 @@ integrations are switched off.
 
 | Level | Message | Meaning |
 | --- | --- | --- |
-| INFO | `database url not configured; using in-memory adapters` | No `DATABASE_URL`: data is lost on restart, and there is no idempotency middleware, no outbox and no sweeper. |
+| ERROR | `service exited with error` … `DATABASE_URL is required: … (no in-memory mode; ADR 0055)` | The process refuses to boot without `DATABASE_URL` and exits non-zero. |
 | WARN | `inventory-storage client in permissive (no-op) mode; allocation will refuse to run` | `INVENTORY_STORAGE_MODE` is not `http`. |
 | WARN | `product classification lookup in permissive (fail-open) mode; …` | `PRODUCT_CLASSIFICATION_MODE` is not `kafka`. |
 | WARN | `process-path catalogue source not configured; ReceiveOrder will skip path validation, …` | `PATH_CATALOGUE_SOURCE` is not `kafka`; promises use the lead-time fallback. |
@@ -50,6 +50,7 @@ integrations are switched off.
 | Pod never becomes Ready; startup probe kills it after 60 s | Boot work (retries plus cache replay) exceeds 60 s. The listener only opens after boot. | Last log line before the kill: `waiting for … to replay` or `retrying`. | Fix the dependency. Raise `startupProbe.failureThreshold` only if boot is legitimately slower. |
 | Requests keep reaching a terminating pod | warehouse-infra overrides `readinessProbe` to `/healthz`, which never flips. | `kubectl get deploy order-management -o yaml` and look at `readinessProbe.httpGet.path`. | Use the chart's `/readyz` default. |
 | `cmd/order-projector` or `cmd/order-reports` exits with `ANALYTICS_DATABASE_URL is required` | Analytics enabled without a DSN. | `analytics.database.*` values or the analytics Secret. | Provide the DSN, or keep `analytics.enabled=false`. |
+| `cmd/order-projector` exits with `order-projector requires KAFKA_BROKERS: there is no default broker list …` | The projector has no broker list: it dials only configured brokers (ADR 0056) and no longer falls back to `localhost:9092`. | The projector container's env; the message names the missing variable. | Provide `KAFKA_BROKERS`. The chart renders it for the projector from `kafka.brokers` whenever `analytics.enabled`; a local run exports it (quickstart). |
 
 ## REST problem types
 
@@ -63,9 +64,9 @@ Optimistic concurrency surfaces as `409 concurrent-modification`.
 | 400 | `malformed-request-body` | Body is not valid JSON. | Fix the client. |
 | 400 | `order-without-lines`, `empty-sku`, `empty-order-id`, `empty-path-id`, `order-line-not-found` | Validation in the adapter or domain. | Fix the request. |
 | 400 | `unknown-process-path` | Retry with the same key once the catalogue has the path (not stored, ADR 0054). The path chosen for a line is not active in the process-path catalogue (`PATH_CATALOGUE_SOURCE=kafka`). When no active path declares `CUSTOMER_ORDER` in its intake, selection falls back to `pick`, so this also fires if `pick` itself is not in the catalogue ([ADR 0042](../adr/0042-path-selection-honours-process-path-intake.md)). | Check process-path-management's catalogue for a deactivated path, and that its declared catalogue was seeded (`GET /process-paths` shows `intake: ["CUSTOMER_ORDER"]` on PICK). |
-| 400 | `idempotency-key-required` | `POST /orders` without `Idempotency-Key` while `DATABASE_URL` is set. | Send a fresh key per new order. The operator MFE sends one per submission (ADR 0038) and CORS allows the header; if the MFE still gets this, it is running an old `web/` build. |
+| 400 | `idempotency-key-required` | `POST /orders` without `Idempotency-Key`. The middleware is always active: `DATABASE_URL` is required, there is no in-memory runtime (ADR 0055). | Send a fresh key per new order. The operator MFE sends one per submission (ADR 0038) and CORS allows the header; if the MFE still gets this, it is running an old `web/` build. |
 | 400 | `invalid-query-parameter` | `GET /planned-capacity` without `site`, or with a `from` that is not RFC 3339. | Fix the query. |
-| 404 | `order-not-found` | Unknown id. In-memory mode loses every order on restart. | Check the id and `DATABASE_URL`. |
+| 404 | `order-not-found` | Unknown id. Orders live in Postgres — there is no in-memory runtime (ADR 0055) — so a restart loses nothing. | Check the id, and that the request hit the database the order was written to (`DATABASE_URL`). |
 | 404 (no problem body) | n/a | `GET /planned-capacity` while `PLANNED_CAPACITY_CONSUMER_GROUP` is unset: the route is not registered. | Set the group. |
 | 409 | `order-already-released` | Cancel after any line was released or shipped (BR6). | Expected; v1 has no claw-back (ADR 0004). |
 | 409 | `no-backordered-lines`, `no-allocated-lines`, `promise-date-not-set`, `order-not-held`, `order-line-already-allocated`, `order-line-not-pending`, `order-line-not-backordered`, `order-line-not-allocated` | The order is not in the state the command needs: for example `retry-allocation` on an order with nothing backordered, or `release` on an order that was not held. | Read the order first (`GET /orders/{id}`). |
@@ -138,5 +139,5 @@ Optimistic concurrency surfaces as `409 concurrent-modification`.
 | Symptom | Cause | Check | Fix |
 | --- | --- | --- | --- |
 | `get_promise_health` always returns zeros | `ANALYTICS_DATABASE_URL` is not set on the MCP container. The chart never renders it. | Startup log `analytics database url not configured; get_promise_health will report empty KPIs`. | Add it through `mcp.extraEnv`. |
-| `get_order` answers `order not found` for an order that exists | The MCP pod has no `DATABASE_URL` and uses an empty in-memory repository. | Startup log `database url not configured; using in-memory adapters`. | Point it at the OLTP database. |
+| `get_order` answers `order not found` for an order that exists | The MCP pod points `DATABASE_URL` at the wrong database (it is mandatory since ADR 0055, so an unset value crashes the pod at boot instead). | Startup log names the DSN it dials. | Point it at the OLTP database. |
 | Session errors after `initialize` | More than one MCP replica: sessions live in process memory and the Service has no affinity. | `kubectl get deploy order-management-mcp`. | Keep one replica. |

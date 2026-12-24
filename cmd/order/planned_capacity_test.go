@@ -6,6 +6,7 @@ import (
 
 	inboundhttp "github.com/claudioed/order-management/internal/adapters/inbound/http"
 	"github.com/claudioed/order-management/internal/adapters/outbound/memory"
+	"github.com/claudioed/order-management/internal/adapters/outbound/postgres"
 )
 
 // With the consumer-group env unset the whole integration is absent: this is
@@ -49,19 +50,21 @@ func TestBuildPlannedCapacity_ConfigurationFromTheEnvironment(t *testing.T) {
 	}
 }
 
-// No DATABASE_URL: in-memory adapters and, importantly, a NIL interface UoW
-// (not an interface holding a nil *postgres.UnitOfWork).
-func TestBuildPlannedCapacity_NoDatabaseUsesMemoryAndNoUnitOfWork(t *testing.T) {
+// ADR 0055: there is no in-memory read model. The wiring is ALWAYS the
+// Postgres pair over the pool buildRepoAdapters opens against the
+// mandatory DATABASE_URL, with its own UnitOfWork (never a nil
+// interface, never a typed nil).
+func TestBuildPlannedCapacity_AlwaysWiresThePostgresReadModel(t *testing.T) {
 	t.Setenv(plannedCapacityGroupEnv, "om-planned-capacity-test")
 	pc := buildPlannedCapacity(nil, quietLogger())
-	if _, ok := pc.windows.(*memory.PlannedCapacityRepo); !ok {
-		t.Fatalf("windows = %T, want the in-memory repo", pc.windows)
+	if _, ok := pc.windows.(*postgres.PlannedCapacityRepo); !ok {
+		t.Fatalf("windows = %T, want the Postgres repo", pc.windows)
 	}
-	if _, ok := pc.processed.(*memory.PlannedCapacityProcessedEventsRepo); !ok {
-		t.Fatalf("processed = %T, want the in-memory repo", pc.processed)
+	if _, ok := pc.processed.(*postgres.PlannedCapacityProcessedEventsRepo); !ok {
+		t.Fatalf("processed = %T, want the Postgres gate", pc.processed)
 	}
-	if pc.uow != nil {
-		t.Fatalf("uow = %v, want a true nil interface", pc.uow)
+	if pc.uow == nil {
+		t.Fatal("uow must be wired: the claim and the upsert commit atomically")
 	}
 }
 

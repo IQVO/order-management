@@ -45,6 +45,8 @@ help:
 	@echo "  mutation-fast Fast blocking mutation subset (thresholds in .gremlins.yaml)"
 	@echo "  mutation      Exhaustive mutation run over the whole domain layer (slow)"
 	@echo "  vuln          Known CVEs in the dependency graph and the Go stdlib"
+	@echo "  prop           property tests (rapid) at 1000 checks per property"
+	@echo "  fuzz-smoke     every Fuzz* target for $(FUZZTIME) each (CI prop-fuzz job; not in check)"
 	@echo "  contract      scripts/contract-test.sh — Schemathesis vs apis/openapi.yaml"
 	@echo "  contract-breaking  Canonical spec breaking gate vs BASE_REF (oasdiff --fail-on ERR + asyncapi_breaking.py)"
 	@echo "  chart-test    Helm chart render/selector/probe tests (helm + PyYAML)"
@@ -111,6 +113,10 @@ bdd:
 arch-test:
 	$(GO) test ./internal/architecture/... -v
 
+# Every class-A (stateful aggregate) domain package; keep in step with the
+# mutation-fast job in .github/workflows/ci.yml (PBT.md "Model-based coverage").
+MUTATION_FAST_PKGS := ./internal/domain/order ./internal/domain/releaseconfirmation
+
 mutation-fast:
 	@if ! command -v gremlins >/dev/null 2>&1; then \
 		echo "gremlins is not installed."; \
@@ -118,7 +124,7 @@ mutation-fast:
 		echo "  go install github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION)"; \
 		exit 1; \
 	fi
-	gremlins unleash ./internal/domain/order
+	for p in $(MUTATION_FAST_PKGS); do gremlins unleash "$$p" || exit 1; done
 
 mutation:
 	@if ! command -v gremlins >/dev/null 2>&1; then \
@@ -133,7 +139,7 @@ vuln:
 	@if ! command -v govulncheck >/dev/null 2>&1; then \
 		echo "govulncheck is not installed."; \
 		echo "install it with:"; \
-		echo "  go install golang.org/x/vuln/cmd/govulncheck@latest"; \
+		echo "  go install golang.org/x/vuln/cmd/govulncheck@v1.10.0"; \
 		exit 1; \
 	fi
 	govulncheck ./...
@@ -177,6 +183,17 @@ chart-test:
 	python3 charts/order-management/tests/test_service_selectors.py
 
 # The fast self-correction loop: run this after every change, before committing.
+# --- property-based and fuzz tests (harness-template v4, fleet rule property-and-fuzz-testing) ---------
+# Property tests use pgregory.net/rapid (`rapid.Check`, `rapid.T.Repeat`); fuzz tests are native Go `Fuzz*`.
+# Both already run under `make test` (rapid at its default 100 checks, fuzz targets on their committed seed
+# corpus), so these two targets only turn the volume up.
+FUZZTIME ?= 10s
+prop: ## property tests at 1000 checks per property (only the packages that import rapid)
+	GO=$(GO) ./scripts/prop.sh 1000
+
+fuzz-smoke: ## every Fuzz* target for $(FUZZTIME) each (the CI prop-fuzz job and the nightly run this)
+	GO=$(GO) ./scripts/fuzz-smoke.sh $(FUZZTIME)
+
 check: fmt-check vet build lint test
 
 # The fuller gate a human runs before pushing.

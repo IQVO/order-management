@@ -25,7 +25,7 @@ Since ADR 0012 there is no authentication.
 | Resource | `warehouse://order-management/orders/{orderId}` — the order read model (same `GetOrder` use case as `get_order`), one order, JSON text |
 | Prompt | `investigate_order` — the operator SOP: read the order, interpret statuses, check promise health, escalate policy calls to a human |
 | Telemetry | one span `mcp.tool <name>` per call; `http.server.request.duration` and `http.server.active_requests` |
-| Backing data | `get_order`: the OLTP database (`DATABASE_URL`, in-memory when unset). `get_promise_health`: the analytical database (`ANALYTICS_DATABASE_URL`, an empty store when unset) |
+| Backing data | `get_order`: the OLTP database (`DATABASE_URL`, required — ADR 0055, no in-memory mode). `get_promise_health`: the analytical database (`ANALYTICS_DATABASE_URL`, an empty store when unset) |
 
 The schemas below are copied from a `tools/list` against a locally built
 `cmd/mcp` on 2026-10-12. The go-sdk adds `"additionalProperties": false`

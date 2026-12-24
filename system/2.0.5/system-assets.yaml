@@ -1,0 +1,59 @@
+# order-management 2.0.5 (v2.0.5, 02c4078) - System Assets & Interaction Standard v0.4
+apiVersion: warehouse/system-assets/v1
+application: application.yaml
+release:
+  version: 2.0.5
+  tag: v2.0.5
+  commit: 02c4078520f895d80c9b01accd54cf716e747c55
+  chart: oci://ghcr.io/iqvo/order-management:2.0.5
+  images:
+  - ghcr.io/iqvo/warehouse-infra/order-management:02c4078-arm64
+  drift:
+  - MCP initialize serverInfo order-management-mcp@'1.0.0' != release 2.0.5 (MC-5)
+  - served A2A Agent Card version '02c4078-arm64' != release 2.0.5 (SERVICE_VERSION is rendered from the
+    image tag)
+  - cluster runs chart 'order-management-0.1.0', not the released chart order-management-2.0.5
+assets:
+- id: order-management/openapi-reports
+  kind: openapi
+  path: openapi/openapi-reports.yaml
+  spec:
+    name: openapi
+    version: 3.0.3
+  version: 1.0.0
+  exposure: kong
+- id: order-management/openapi
+  kind: openapi
+  path: openapi/openapi.yaml
+  spec:
+    name: openapi
+    version: 3.0.3
+  version: 2.0.0
+  exposure: kong
+- id: order-management/asyncapi
+  kind: asyncapi
+  path: asyncapi/asyncapi.yaml
+  spec:
+    name: asyncapi
+    version: 2.6.0
+  version: 1.0.0
+  exposure: kafka
+- id: order-management/mcp
+  kind: mcp
+  documents:
+    serverCard: mcp/server-card.json
+    primitives: mcp/primitives.json
+  spec:
+    name: mcp
+    version: '2026-07-28'
+    serverCard: sep-2127
+  version: 2.0.5
+  exposure: agent-router
+- id: order-management/a2a
+  kind: a2a
+  path: a2a/agent-card.json
+  spec:
+    name: a2a
+    version: 1.0.0
+  version: 2.0.5
+  exposure: agent-router

@@ -22,7 +22,7 @@ One image (`ghcr.io/iqvo/order-management`, built by the root
 `migrations/` directory. The Helm chart `order-management`
 (`charts/order-management`, published on each release to
 `oci://ghcr.io/iqvo/order-management`) starts each binary as its own
-Deployment. `<fullname>` is the chart's full name; in the kind cluster the
+Deployment. `<fullname>` is the chart's full name; in the k3s cluster the
 release is `order-management`, so the names below drop the placeholder
 there.
 
@@ -34,7 +34,7 @@ there.
 | `<fullname>-reports` | `/app/order-reports` | `analytics.enabled` | 8092 | `<fullname>-reports`, port 80 → 8092 | startup, liveness and readiness on `GET /healthz` |
 | `<fullname>-frontend` | nginx serving `web/` (separate image `warehouse/order-management-frontend`) | `frontend.enabled` | 8080 | `<fullname>-frontend`, port 80 | HTTP probes defined in `frontend-deployment.yaml` |
 
-In the kind cluster the REST API is reached through Kong at
+In the k3s cluster the REST API is reached through Kong at
 `http://localhost:8000/api/order-management/` (Kong strips the prefix) and
 the micro-frontend through the Nginx web gateway at
 `http://localhost/mfes/order-management/`. REST and MCP are
@@ -137,7 +137,7 @@ Analytical tables: `analytics_processed_events`,
 ## Kafka
 
 There is one broker for the whole fleet (in-cluster Bitnami Kafka; from
-the host, `localhost:9092` through the kind cluster's external access).
+the host, `localhost:9092` through the k3s cluster's external access).
 The chart default `kafka.brokers` is `kafka:9092`; the fleet sets
 `kafka.warehouse-systems.svc.cluster.local:9092`. Every message is a
 CloudEvents 1.0 event in **structured** mode (`content-type:

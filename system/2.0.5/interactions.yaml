@@ -1,0 +1,788 @@
+# order-management 2.0.5 (v2.0.5, 02c4078) - System Assets & Interaction Standard v0.4
+# Interactions of order-management (STANDARD.md Part B): every call this
+# context MAKES (technology + operation + business) and every event it
+# consumes (subscriptions). Authored against release v2.0.5.
+#
+# Outbound rest: inventory-storage only (ADR 0002, 0028), against the contract
+# pinned under internal/adapters/outbound/inventorystorage/testdata:
+#   reserveStock (POST /reservations)         allocateLines / reconfirmAllocatedLines
+#   revokeReservation (DELETE /reservations/{id})   CancelOrder
+# reserveStock is declared once per use case that reaches it (ReceiveOrder,
+# RetryAllocation, ReleaseHeldOrder). Outbound mcp / a2a: NONE. Release to
+# wes-work-planning is Kafka choreography (ADR 0005), never a call.
+#
+# Triggers: order-management's own MCP (get_order, get_promise_health) and A2A
+# (order_status, promise_health) surfaces are read-only (ADR 0049), so no
+# mcp/a2a trigger reaches a use case that publishes or calls out.
+#
+# Not declared on purpose: OrderLineShipped / OrderShipped / OrderPartiallyShipped
+# are raised by ConfirmShipment but are local-only (ports/outbox skip them) and
+# are in no asyncapi channel. ConfirmShipment, ConfirmRelease, ApplyPlannedCapacity
+# and ApplyProductClassification publish nothing.
+apiVersion: warehouse/interactions/v1
+application: application.yaml
+
+interactions:
+
+  # --- ReceiveOrder
+  - id: receive-order-publish-order-received-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderReceived }
+    business:
+      capability: order.intake
+      process: order-intake
+      useCase: ReceiveOrder
+      triggers:
+        - { kind: api, via: rest, ref: receiveOrder, actor: human:customer }
+      purpose: "Record that an order was accepted at intake: the start of the order funnel."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: receive-order-publish-order-line-allocated-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderLineAllocated }
+    business:
+      capability: order.intake
+      process: order-intake
+      useCase: ReceiveOrder
+      triggers:
+        - { kind: api, via: rest, ref: receiveOrder, actor: human:customer }
+      purpose: "Record that one order line got its stock reservation from inventory-storage."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: receive-order-publish-order-line-backordered-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderLineBackordered }
+    business:
+      capability: order.intake
+      process: order-intake
+      useCase: ReceiveOrder
+      triggers:
+        - { kind: api, via: rest, ref: receiveOrder, actor: human:customer }
+      purpose: "Record that one order line is backordered (insufficient usable stock, or a lost reservation on reconfirm)."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: receive-order-publish-order-allocated
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: consumeOrderManagementEvents
+      effect: write
+      event: { channel: warehouse.order-management.events, type: com.warehouse.wes.order-management.order.OrderAllocated }
+    business:
+      capability: order.intake
+      process: order-intake
+      useCase: ReceiveOrder
+      triggers:
+        - { kind: api, via: rest, ref: receiveOrder, actor: human:customer }
+      purpose: "Tell wes-work-planning that every line is allocated and which lines were released in this pass."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: receive-order-publish-order-allocated-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderAllocated }
+    business:
+      capability: order.intake
+      process: order-intake
+      useCase: ReceiveOrder
+      triggers:
+        - { kind: api, via: rest, ref: receiveOrder, actor: human:customer }
+      purpose: "Analytics copy of OrderAllocated for the order funnel projector and the data platform."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: receive-order-publish-order-partially-allocated
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: consumeOrderManagementEvents
+      effect: write
+      event: { channel: warehouse.order-management.events, type: com.warehouse.wes.order-management.order.OrderPartiallyAllocated }
+    business:
+      capability: order.intake
+      process: order-intake
+      useCase: ReceiveOrder
+      triggers:
+        - { kind: api, via: rest, ref: receiveOrder, actor: human:customer }
+      purpose: "Tell wes-work-planning that some lines are allocated and some backordered, with the lines released in this pass."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: receive-order-publish-order-partially-allocated-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderPartiallyAllocated }
+    business:
+      capability: order.intake
+      process: order-intake
+      useCase: ReceiveOrder
+      triggers:
+        - { kind: api, via: rest, ref: receiveOrder, actor: human:customer }
+      purpose: "Analytics copy of OrderPartiallyAllocated for the order funnel projector and the data platform."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: receive-order-publish-order-allocation-partially-failed-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderAllocationPartiallyFailed }
+    business:
+      capability: order.intake
+      process: order-intake
+      useCase: ReceiveOrder
+      triggers:
+        - { kind: api, via: rest, ref: receiveOrder, actor: human:customer }
+      purpose: "Make visible that an allocation pass failed hard after some lines were already reserved."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: receive-order-publish-order-line-released-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderLineReleased }
+    business:
+      capability: order.intake
+      process: order-intake
+      useCase: ReceiveOrder
+      triggers:
+        - { kind: api, via: rest, ref: receiveOrder, actor: human:customer }
+      purpose: "Record that one allocated line was released, with its work unit id."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: receive-order-publish-order-released-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderReleased }
+    business:
+      capability: order.intake
+      process: order-intake
+      useCase: ReceiveOrder
+      triggers:
+        - { kind: api, via: rest, ref: receiveOrder, actor: human:customer }
+      purpose: "Record that the order's allocated lines were released as a whole."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: receive-order-publish-site-sku-demand-changed
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: consumeOrderManagementEvents
+      effect: write
+      event: { channel: warehouse.order-management.events, type: com.warehouse.wes.order-management.siteskudemand.SiteSkuDemandChanged }
+    business:
+      capability: order.intake
+      process: order-intake
+      useCase: ReceiveOrder
+      triggers:
+        - { kind: api, via: rest, ref: receiveOrder, actor: human:customer }
+      purpose: "Publish the per-line site/SKU demand (ACTIVE) for lines allocated at intake, due at the line's promise cutoff."
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- RetryAllocation
+  - id: retry-allocation-publish-order-line-allocated-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderLineAllocated }
+    business:
+      capability: order.allocation
+      process: allocation-retry
+      useCase: RetryAllocation
+      triggers:
+        - { kind: api, via: rest, ref: retryAllocation, actor: human:operator }
+      purpose: "Record that one order line got its stock reservation from inventory-storage."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: retry-allocation-publish-order-line-backordered-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderLineBackordered }
+    business:
+      capability: order.allocation
+      process: allocation-retry
+      useCase: RetryAllocation
+      triggers:
+        - { kind: api, via: rest, ref: retryAllocation, actor: human:operator }
+      purpose: "Record that one order line is backordered (insufficient usable stock, or a lost reservation on reconfirm)."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: retry-allocation-publish-order-allocated
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: consumeOrderManagementEvents
+      effect: write
+      event: { channel: warehouse.order-management.events, type: com.warehouse.wes.order-management.order.OrderAllocated }
+    business:
+      capability: order.allocation
+      process: allocation-retry
+      useCase: RetryAllocation
+      triggers:
+        - { kind: api, via: rest, ref: retryAllocation, actor: human:operator }
+      purpose: "Tell wes-work-planning that every line is allocated and which lines were released in this pass."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: retry-allocation-publish-order-allocated-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderAllocated }
+    business:
+      capability: order.allocation
+      process: allocation-retry
+      useCase: RetryAllocation
+      triggers:
+        - { kind: api, via: rest, ref: retryAllocation, actor: human:operator }
+      purpose: "Analytics copy of OrderAllocated for the order funnel projector and the data platform."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: retry-allocation-publish-order-partially-allocated
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: consumeOrderManagementEvents
+      effect: write
+      event: { channel: warehouse.order-management.events, type: com.warehouse.wes.order-management.order.OrderPartiallyAllocated }
+    business:
+      capability: order.allocation
+      process: allocation-retry
+      useCase: RetryAllocation
+      triggers:
+        - { kind: api, via: rest, ref: retryAllocation, actor: human:operator }
+      purpose: "Tell wes-work-planning that some lines are allocated and some backordered, with the lines released in this pass."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: retry-allocation-publish-order-partially-allocated-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderPartiallyAllocated }
+    business:
+      capability: order.allocation
+      process: allocation-retry
+      useCase: RetryAllocation
+      triggers:
+        - { kind: api, via: rest, ref: retryAllocation, actor: human:operator }
+      purpose: "Analytics copy of OrderPartiallyAllocated for the order funnel projector and the data platform."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: retry-allocation-publish-order-allocation-partially-failed-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderAllocationPartiallyFailed }
+    business:
+      capability: order.allocation
+      process: allocation-retry
+      useCase: RetryAllocation
+      triggers:
+        - { kind: api, via: rest, ref: retryAllocation, actor: human:operator }
+      purpose: "Make visible that an allocation pass failed hard after some lines were already reserved."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: retry-allocation-publish-order-line-released-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderLineReleased }
+    business:
+      capability: order.allocation
+      process: allocation-retry
+      useCase: RetryAllocation
+      triggers:
+        - { kind: api, via: rest, ref: retryAllocation, actor: human:operator }
+      purpose: "Record that one allocated line was released, with its work unit id."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: retry-allocation-publish-order-released-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderReleased }
+    business:
+      capability: order.allocation
+      process: allocation-retry
+      useCase: RetryAllocation
+      triggers:
+        - { kind: api, via: rest, ref: retryAllocation, actor: human:operator }
+      purpose: "Record that the order's allocated lines were released as a whole."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: retry-allocation-publish-site-sku-demand-changed
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: consumeOrderManagementEvents
+      effect: write
+      event: { channel: warehouse.order-management.events, type: com.warehouse.wes.order-management.siteskudemand.SiteSkuDemandChanged }
+    business:
+      capability: order.allocation
+      process: allocation-retry
+      useCase: RetryAllocation
+      triggers:
+        - { kind: api, via: rest, ref: retryAllocation, actor: human:operator }
+      purpose: "Publish the per-line site/SKU demand (ACTIVE) for backordered lines that the retry allocated, due at the line's promise cutoff."
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- ReleaseHeldOrder
+  - id: release-held-order-publish-order-line-backordered-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderLineBackordered }
+    business:
+      capability: order.release
+      process: held-order-release
+      useCase: ReleaseHeldOrder
+      triggers:
+        - { kind: api, via: rest, ref: releaseHeldOrder, actor: system }
+      purpose: "Record that one order line is backordered (insufficient usable stock, or a lost reservation on reconfirm)."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: release-held-order-publish-order-allocated
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: consumeOrderManagementEvents
+      effect: write
+      event: { channel: warehouse.order-management.events, type: com.warehouse.wes.order-management.order.OrderAllocated }
+    business:
+      capability: order.release
+      process: held-order-release
+      useCase: ReleaseHeldOrder
+      triggers:
+        - { kind: api, via: rest, ref: releaseHeldOrder, actor: system }
+      purpose: "Tell wes-work-planning that every line is allocated and which lines were released in this pass."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: release-held-order-publish-order-allocated-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderAllocated }
+    business:
+      capability: order.release
+      process: held-order-release
+      useCase: ReleaseHeldOrder
+      triggers:
+        - { kind: api, via: rest, ref: releaseHeldOrder, actor: system }
+      purpose: "Analytics copy of OrderAllocated for the order funnel projector and the data platform."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: release-held-order-publish-order-partially-allocated
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: consumeOrderManagementEvents
+      effect: write
+      event: { channel: warehouse.order-management.events, type: com.warehouse.wes.order-management.order.OrderPartiallyAllocated }
+    business:
+      capability: order.release
+      process: held-order-release
+      useCase: ReleaseHeldOrder
+      triggers:
+        - { kind: api, via: rest, ref: releaseHeldOrder, actor: system }
+      purpose: "Tell wes-work-planning that some lines are allocated and some backordered, with the lines released in this pass."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: release-held-order-publish-order-partially-allocated-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderPartiallyAllocated }
+    business:
+      capability: order.release
+      process: held-order-release
+      useCase: ReleaseHeldOrder
+      triggers:
+        - { kind: api, via: rest, ref: releaseHeldOrder, actor: system }
+      purpose: "Analytics copy of OrderPartiallyAllocated for the order funnel projector and the data platform."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: release-held-order-publish-order-line-released-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderLineReleased }
+    business:
+      capability: order.release
+      process: held-order-release
+      useCase: ReleaseHeldOrder
+      triggers:
+        - { kind: api, via: rest, ref: releaseHeldOrder, actor: system }
+      purpose: "Record that one allocated line was released, with its work unit id."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: release-held-order-publish-order-released-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderReleased }
+    business:
+      capability: order.release
+      process: held-order-release
+      useCase: ReleaseHeldOrder
+      triggers:
+        - { kind: api, via: rest, ref: releaseHeldOrder, actor: system }
+      purpose: "Record that the order's allocated lines were released as a whole."
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- CancelOrder
+  - id: cancel-order-publish-order-cancelled-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderCancelled }
+    business:
+      capability: order.cancellation
+      process: order-cancellation
+      useCase: CancelOrder
+      triggers:
+        - { kind: api, via: rest, ref: cancelOrder, actor: human:customer }
+      purpose: "Record that the order was cancelled and its reservations revoked."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: cancel-order-publish-site-sku-demand-changed
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: consumeOrderManagementEvents
+      effect: write
+      event: { channel: warehouse.order-management.events, type: com.warehouse.wes.order-management.siteskudemand.SiteSkuDemandChanged }
+    business:
+      capability: order.cancellation
+      process: order-cancellation
+      useCase: CancelOrder
+      triggers:
+        - { kind: api, via: rest, ref: cancelOrder, actor: human:customer }
+      purpose: "Publish the per-line site/SKU demand (REMOVED) for the allocated lines that the cancellation gives back."
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- RepromiseOrder
+  - id: repromise-order-publish-order-repromised
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: consumeOrderManagementEvents
+      effect: write
+      event: { channel: warehouse.order-management.events, type: com.warehouse.wes.order-management.order.OrderRepromised }
+    business:
+      capability: order.promise
+      process: order-repromise
+      useCase: RepromiseOrder
+      triggers:
+        - { kind: event, ref: com.warehouse.wes.fulfillment-execution.task.TaskCPTMissed, actor: system }
+        - { kind: event, ref: com.warehouse.wes.fulfillment-execution.package.PackageManifested, actor: system }
+        - { kind: event, ref: com.warehouse.wms.outbound-shipping.shippingpackage.PackageMissedLoad, actor: system }
+      purpose: "Tell the fleet that the promise of a shipment group moved ('your delivery is delayed')."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: repromise-order-publish-order-repromised-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderRepromised }
+    business:
+      capability: order.promise
+      process: order-repromise
+      useCase: RepromiseOrder
+      triggers:
+        - { kind: event, ref: com.warehouse.wes.fulfillment-execution.task.TaskCPTMissed, actor: system }
+        - { kind: event, ref: com.warehouse.wes.fulfillment-execution.package.PackageManifested, actor: system }
+        - { kind: event, ref: com.warehouse.wms.outbound-shipping.shippingpackage.PackageMissedLoad, actor: system }
+      purpose: "Analytics copy of OrderRepromised for the order funnel projector and the data platform."
+      criticality: best-effort
+      onFailure: outbox-retry
+  - id: repromise-order-publish-site-sku-demand-changed
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: consumeOrderManagementEvents
+      effect: write
+      event: { channel: warehouse.order-management.events, type: com.warehouse.wes.order-management.siteskudemand.SiteSkuDemandChanged }
+    business:
+      capability: order.promise
+      process: order-repromise
+      useCase: RepromiseOrder
+      triggers:
+        - { kind: event, ref: com.warehouse.wes.fulfillment-execution.task.TaskCPTMissed, actor: system }
+        - { kind: event, ref: com.warehouse.wes.fulfillment-execution.package.PackageManifested, actor: system }
+        - { kind: event, ref: com.warehouse.wms.outbound-shipping.shippingpackage.PackageMissedLoad, actor: system }
+      purpose: "Publish the per-line site/SKU demand (ACTIVE) for the lines of a moved promise group, due at the new cutoff."
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- FlagUnconfirmedReleases
+  - id: flag-unconfirmed-releases-publish-order-release-unconfirmed-analytics
+    technology: event.publish
+    operation:
+      asset: order-management/asyncapi
+      id: publishOrderAnalytics
+      effect: write
+      event: { channel: warehouse.order-management.analytics, type: com.warehouse.wes.order-management.order.OrderReleaseUnconfirmed }
+    business:
+      capability: order.release-confirmation
+      process: release-confirmation
+      useCase: FlagUnconfirmedReleases
+      triggers:
+        - { kind: schedule, ref: HousekeepingSweeper.ReleaseConfirmationSweep, actor: system }
+      purpose: "Flag a released line that wes-work-planning did not confirm within the timeout."
+      criticality: best-effort
+      onFailure: outbox-retry
+
+  # --- outbound REST to inventory-storage (pinned contract)
+  - id: receive-order-reserve-stock
+    technology: rest
+    operation:
+      asset: inventory-storage/openapi
+      id: reserveStock
+      effect: write
+      rest: { method: POST, path: /reservations }
+    business:
+      capability: order.allocation
+      process: order-intake
+      useCase: ReceiveOrder
+      triggers:
+        - { kind: api, via: rest, ref: receiveOrder, actor: human:customer }
+      purpose: "Reserve stock for each pending order line (Idempotency-Key per order, line and attempt)."
+      criticality: blocking
+      onFailure: line-backordered-or-allocation-skipped
+  - id: retry-allocation-reserve-stock
+    technology: rest
+    operation:
+      asset: inventory-storage/openapi
+      id: reserveStock
+      effect: write
+      rest: { method: POST, path: /reservations }
+    business:
+      capability: order.allocation
+      process: allocation-retry
+      useCase: RetryAllocation
+      triggers:
+        - { kind: api, via: rest, ref: retryAllocation, actor: human:operator }
+      purpose: "Reserve stock again for the backordered lines, and reconfirm lines allocated earlier before releasing."
+      criticality: blocking
+      onFailure: retry-fails-order-stays-backordered
+  - id: release-held-order-reserve-stock
+    technology: rest
+    operation:
+      asset: inventory-storage/openapi
+      id: reserveStock
+      effect: write
+      rest: { method: POST, path: /reservations }
+    business:
+      capability: order.release
+      process: held-order-release
+      useCase: ReleaseHeldOrder
+      triggers:
+        - { kind: api, via: rest, ref: releaseHeldOrder, actor: system }
+      purpose: "Reconfirm the reservation of each allocated line right before the held order is released."
+      criticality: blocking
+      onFailure: release-fails-order-stays-held
+  - id: cancel-order-revoke-reservation
+    technology: rest
+    operation:
+      asset: inventory-storage/openapi
+      id: revokeReservation
+      effect: write
+      rest: { method: DELETE, path: "/reservations/{id}" }
+    business:
+      capability: order.cancellation
+      process: order-cancellation
+      useCase: CancelOrder
+      triggers:
+        - { kind: api, via: rest, ref: cancelOrder, actor: human:customer }
+      purpose: "Give back every reservation the order holds before it is marked cancelled."
+      criticality: blocking
+      onFailure: cancellation-rejected-order-stays-active
+
+subscriptions:
+  - id: consume-fulfillment-execution-cpt-missed-and-package-manifested
+    operation:
+      asset: fulfillment-execution/asyncapi
+      id: consumeFulfillmentIntegrationEvents
+      consumerOperation: consumeFulfillmentEvents
+      event:
+        channel: warehouse.fulfillment.events
+        types:
+          - com.warehouse.wes.fulfillment-execution.task.TaskCPTMissed
+          - com.warehouse.wes.fulfillment-execution.package.PackageManifested
+    business:
+      capability: order.promise
+      process: order-repromise
+      useCases: [RepromiseOrder]
+      purpose: "Recompute the promise of the line's shipment group when fulfillment-execution reports a missed CPT or a SLAM pass, and raise OrderRepromised if it moved (ADR 0018)."
+  - id: consume-outbound-shipping-shipment-confirmed
+    operation:
+      asset: outbound-shipping/asyncapi
+      id: receiveOutboundShippingEvents
+      consumerOperation: consumeOutboundShippingEvents
+      event:
+        channel: warehouse.outbound-shipping.events
+        types:
+          - com.warehouse.wms.outbound-shipping.outboundload.ShipmentConfirmed
+    business:
+      capability: order.shipping
+      process: shipment-confirmation
+      useCases: [ConfirmShipment]
+      purpose: "Turn the Released lines of every order named by a confirmed shipment into Shipped (ADR 0051)."
+  - id: consume-outbound-shipping-package-missed-load
+    operation:
+      asset: outbound-shipping/asyncapi
+      id: receiveOutboundShippingEvents
+      consumerOperation: consumeOutboundShippingEvents
+      event:
+        channel: warehouse.outbound-shipping.events
+        types:
+          - com.warehouse.wms.outbound-shipping.shippingpackage.PackageMissedLoad
+    business:
+      capability: order.promise
+      process: order-repromise
+      useCases: [RepromiseOrder]
+      purpose: "Re-promise, order-wide, an order whose package missed its load cutoff (ADR 0051, via the ADR 0018 machinery)."
+  - id: consume-process-path-management-process-path-events
+    operation:
+      asset: process-path-management/asyncapi
+      id: publishProcessPathEvents
+      consumerOperation: consumeProcessPathEvents
+      event:
+        channel: warehouse.process-path-management.events
+        types:
+          - com.warehouse.wes.process-path-management.processpath.ProcessPathCreated
+          - com.warehouse.wes.process-path-management.processpath.ProcessPathUpdated
+          - com.warehouse.wes.process-path-management.processpath.ProcessPathDeactivated
+    business:
+      capability: order.routing
+      process: path-selection
+      projection: ProcessPathCatalogue
+      purpose: "Keep the local process-path catalogue that path selection and eligibility read at intake (ADR 0013, 0016)."
+  - id: consume-process-path-management-cpt-schedule-changed
+    operation:
+      asset: process-path-management/asyncapi
+      id: publishProcessPathEvents
+      consumerOperation: consumeProcessPathEvents
+      event:
+        channel: warehouse.process-path-management.events
+        types:
+          - com.warehouse.wes.process-path-management.cptschedule.CPTScheduleChanged
+    business:
+      capability: order.promise
+      process: promise-calculation
+      projection: CPTScheduleCache
+      purpose: "Keep the local CPT schedule cache the promise policy reads (ADR 0014)."
+  - id: consume-wes-work-planning-path-capacity-changed
+    operation:
+      asset: wes-work-planning/asyncapi
+      id: consumeWorkPlanningEvents
+      consumerOperation: consumeWorkPlanningEvents
+      event:
+        channel: warehouse.work-planning.events
+        types:
+          - com.warehouse.wes.work-planning.workpool.PathCapacityChanged
+    business:
+      capability: order.promise
+      process: promise-calculation
+      projection: PathCapacity
+      purpose: "Keep the local remaining-capacity cache per path and cutoff that the promise policy reads (ADR 0015)."
+  - id: consume-wes-work-planning-work-unit-created
+    operation:
+      asset: wes-work-planning/asyncapi
+      id: consumeWorkPlanningEvents
+      consumerOperation: consumeWorkPlanningEvents
+      event:
+        channel: warehouse.work-planning.events
+        types:
+          - com.warehouse.wes.work-planning.workunit.WorkUnitCreated
+    business:
+      capability: order.release-confirmation
+      process: release-confirmation
+      useCases: [ConfirmRelease]
+      purpose: "Confirm that a released order line became a work unit in wes-work-planning (ADR 0043)."
+  - id: consume-warehouse-planning-capacity-plan-events
+    operation:
+      asset: warehouse-planning/asyncapi
+      id: receiveWarehousePlanningEvents
+      consumerOperation: consumeWarehousePlanningEvents
+      event:
+        channel: warehouse.warehouse-planning.events
+        types:
+          - com.warehouse.wes.warehouse-planning.capacityplan.CapacityPlanCreated
+          - com.warehouse.wes.warehouse-planning.capacityplan.CapacityPlanPublished
+          - com.warehouse.wes.warehouse-planning.capacityplan.CapacityShortageDetected
+          - com.warehouse.wes.warehouse-planning.capacityplan.CapacityPlanSuperseded
+          - com.warehouse.wes.warehouse-planning.capacityplan.BottleneckDetected
+    business:
+      capability: order.planned-capacity
+      process: planned-capacity-annotation
+      useCases: [ApplyPlannedCapacity]
+      purpose: "Maintain the local planned-capacity read model that annotates orders with a capacityConstraint (ADR 0031, 0052); BottleneckDetected is decoded and ignored."
+  - id: consume-product-master-product-classified
+    operation:
+      asset: product-master/asyncapi
+      id: receiveProductEvents
+      consumerOperation: consumeProductMasterEvents
+      event:
+        channel: warehouse.product-master.events
+        types:
+          - com.warehouse.wms.product-master.product.ProductClassified
+    business:
+      capability: order.routing
+      process: path-selection
+      useCases: [ApplyProductClassification]
+      purpose: "Keep the local product-classification copy that ReceiveOrder reads to evaluate path eligibility (ADR 0036)."

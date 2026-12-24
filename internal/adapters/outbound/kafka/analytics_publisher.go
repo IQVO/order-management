@@ -10,8 +10,6 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
-	"go.opentelemetry.io/otel/trace"
 
 	"github.com/claudioed/order-management/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/order-management/internal/application/ports"
@@ -336,15 +334,7 @@ func mustMarshal(v any) json.RawMessage {
 // injecting that span's context into the message headers so the projector's
 // consume span becomes its child.
 func (p *AnalyticsPublisher) write(ctx context.Context, eventType, key string, payload []byte) error {
-	ctx, span := otel.Tracer(tracerName).Start(ctx, analyticsSpanName,
-		trace.WithSpanKind(trace.SpanKindProducer),
-		trace.WithAttributes(
-			semconv.MessagingSystemKafka,
-			semconv.MessagingDestinationName(AnalyticsTopic),
-			semconv.MessagingOperationName("publish"),
-			semconv.CloudEventsEventType(eventType),
-		),
-	)
+	ctx, span := otel.Tracer(tracerName).Start(ctx, analyticsSpanName, producerSpanOptions(AnalyticsTopic, eventType, "")...)
 	defer span.End()
 
 	headers := []kafkago.Header{cloudevents.ContentTypeHeader()}

@@ -29,6 +29,9 @@ type fakeInventory struct {
 	reserveErrBySKU map[shared.SKU]error
 	// reserveErr applies to every SKU with no specific script.
 	reserveErr error
+	// allocationsBySKU scripts the allocations (bin, container) the fake
+	// returns for a SKU, as inventory-storage's REST response would.
+	allocationsBySKU map[shared.SKU][]shared.LineAllocation
 	// revokeErr is returned by every RevokeReservation call.
 	revokeErr error
 
@@ -53,7 +56,7 @@ func (f *fakeInventory) Reserve(_ context.Context, req ports.ReservationRequest)
 		return ports.ReservationResult{}, f.reserveErr
 	}
 	f.nextID++
-	return ports.ReservationResult{ReservationID: reservationID(f.nextID)}, nil
+	return ports.ReservationResult{ReservationID: reservationID(f.nextID), Allocations: f.allocationsBySKU[req.SKU]}, nil
 }
 
 func (f *fakeInventory) RevokeReservation(_ context.Context, id string) error {

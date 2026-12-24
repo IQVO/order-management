@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/claudioed/order-management/internal/adapters/outbound/memory"
+	"github.com/claudioed/order-management/internal/adapters/outbound/system"
 	"github.com/claudioed/order-management/internal/domain/order"
 )
 
@@ -74,8 +75,8 @@ func TestFixedClock(t *testing.T) {
 }
 
 func TestSystemClockMovesForward(t *testing.T) {
-	clock := memory.SystemClock{}
+	clock := system.Clock{}
 	if clock.Now().IsZero() {
-		t.Fatal("SystemClock returned the zero time")
+		t.Fatal("Clock returned the zero time")
 	}
 }

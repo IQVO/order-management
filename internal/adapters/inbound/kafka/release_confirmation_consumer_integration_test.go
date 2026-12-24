@@ -15,8 +15,8 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	inboundkafka "github.com/claudioed/order-management/internal/adapters/inbound/kafka"
-	"github.com/claudioed/order-management/internal/adapters/outbound/memory"
 	"github.com/claudioed/order-management/internal/adapters/outbound/postgres"
+	"github.com/claudioed/order-management/internal/adapters/outbound/system"
 	"github.com/claudioed/order-management/internal/application/usecases"
 	"github.com/claudioed/order-management/internal/domain/releaseconfirmation"
 	"github.com/claudioed/order-management/internal/domain/shared"
@@ -114,7 +114,7 @@ func TestReleaseConfirmationConsumer_RealBrokerAndPostgres_EndToEnd(t *testing.T
 
 	confirm := &usecases.ConfirmRelease{
 		Confirmations: repo, Processed: postgres.NewReleaseConfirmationProcessedEventsRepo(pool),
-		Clock: memory.SystemClock{}, UnitOfWork: postgres.NewUnitOfWork(pool),
+		Clock: system.Clock{}, UnitOfWork: postgres.NewUnitOfWork(pool),
 	}
 	groupID := fmt.Sprintf("om-release-confirmation-itest-%d", time.Now().UnixNano())
 	consumer := inboundkafka.NewReleaseConfirmationConsumerForTopic(brokers, groupID, topic, confirm, nil)
@@ -141,7 +141,7 @@ func TestReleaseConfirmationConsumer_RealBrokerAndPostgres_EndToEnd(t *testing.T
 		// everything before it on the (single) partition has been handled.
 		rcItEvent(t, rcItTypeCreated, "evt-sentinel", "ord-it-2-line-1", rcItOrderData("ord-it-2", 1)),
 	}
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic, Balancer: &kafkago.Hash{}}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic, Balancer: &kafkago.Hash{}}
 	defer func() { _ = writer.Close() }()
 	publishDeadline := time.Now().Add(30 * time.Second)
 	for {

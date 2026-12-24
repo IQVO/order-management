@@ -8,7 +8,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	inboundhttp "github.com/claudioed/order-management/internal/adapters/inbound/http"
-	"github.com/claudioed/order-management/internal/adapters/outbound/memory"
 	"github.com/claudioed/order-management/internal/adapters/outbound/telemetry"
 	"github.com/claudioed/order-management/internal/application/ports"
 	"github.com/claudioed/order-management/internal/application/usecases"
@@ -21,7 +20,7 @@ import (
 func buildInboundServer(
 	orders ports.OrderRepo,
 	publisher ports.EventPublisher,
-	clock memory.SystemClock,
+	clock ports.Clock,
 	promise order.PromisePolicy,
 	inventory ports.InventoryReservationClient,
 	classification ports.ProductClassificationLookup,
@@ -29,21 +28,22 @@ func buildInboundServer(
 	orderMetrics *telemetry.OrderMetrics,
 	uow ports.UnitOfWork,
 	releaseConfirmations ports.ReleaseConfirmations,
+	allocationDetail bool,
 	dbPool *pgxpool.Pool,
 	readiness *inboundhttp.Readiness,
 	logger *slog.Logger,
 ) *inboundhttp.Server {
 	demand := buildDemandProjection(logger)
 	return &inboundhttp.Server{
-		ReceiveOrder:    &usecases.ReceiveOrder{Orders: orders, Events: publisher, Clock: clock, Inventory: inventory, Promise: promise, Catalogue: catalogue, Classification: classification, Metrics: orderMetrics, DemandProjection: demand, UnitOfWork: uow, ReleaseConfirmations: releaseConfirmations},
-		ReleaseHeld:     &usecases.ReleaseHeldOrder{Orders: orders, Events: publisher, Clock: clock, Inventory: inventory, Promise: promise, UnitOfWork: uow, ReleaseConfirmations: releaseConfirmations},
-		RetryAllocation: &usecases.RetryAllocation{Orders: orders, Inventory: inventory, Events: publisher, Clock: clock, Promise: promise, DemandProjection: demand, UnitOfWork: uow, ReleaseConfirmations: releaseConfirmations},
+		ReceiveOrder:    &usecases.ReceiveOrder{Orders: orders, Events: publisher, Clock: clock, Inventory: inventory, Promise: promise, Catalogue: catalogue, Classification: classification, Metrics: orderMetrics, DemandProjection: demand, UnitOfWork: uow, ReleaseConfirmations: releaseConfirmations, AllocationDetail: allocationDetail},
+		ReleaseHeld:     &usecases.ReleaseHeldOrder{Orders: orders, Events: publisher, Clock: clock, Inventory: inventory, Promise: promise, UnitOfWork: uow, ReleaseConfirmations: releaseConfirmations, AllocationDetail: allocationDetail},
+		RetryAllocation: &usecases.RetryAllocation{Orders: orders, Inventory: inventory, Events: publisher, Clock: clock, Promise: promise, DemandProjection: demand, UnitOfWork: uow, ReleaseConfirmations: releaseConfirmations, AllocationDetail: allocationDetail},
 		CancelOrder:     &usecases.CancelOrder{Orders: orders, Inventory: inventory, Events: publisher, Clock: clock, DemandProjection: demand, UnitOfWork: uow},
 		GetOrder:        &usecases.GetOrder{Orders: orders},
 		// IdempotencyPool reuses the SAME pool buildRepoAdapters opened
-		// against DATABASE_URL (nil in the in-memory dev/test
-		// configuration) — see Server.IdempotencyPool's doc comment and
-		// the idempotency-key-middleware ADR.
+		// against the mandatory DATABASE_URL (ADR 0055) — see
+		// Server.IdempotencyPool's doc comment and the
+		// idempotency-key-middleware ADR.
 		IdempotencyPool: dbPool,
 		// readiness backs GET /readyz (ADR-0025 §graceful shutdown):
 		// flipped to not-ready as the FIRST step of shutdown, below,

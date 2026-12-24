@@ -11,7 +11,6 @@ import (
 
 	inboundhttp "github.com/claudioed/order-management/internal/adapters/inbound/http"
 	inboundkafka "github.com/claudioed/order-management/internal/adapters/inbound/kafka"
-	"github.com/claudioed/order-management/internal/adapters/outbound/memory"
 	"github.com/claudioed/order-management/internal/adapters/outbound/postgres"
 	"github.com/claudioed/order-management/internal/application/ports"
 	"github.com/claudioed/order-management/internal/application/usecases"
@@ -43,9 +42,10 @@ type plannedCapacity struct {
 }
 
 // buildPlannedCapacity returns nil when PLANNED_CAPACITY_CONSUMER_GROUP is
-// unset (the feature is off). Otherwise it selects the read-model adapters:
-// Postgres when pool is non-nil (migration 0010 already ran in
-// buildRepoAdapters), in-memory otherwise.
+// unset (the feature is off). Otherwise it wires the Postgres read-model
+// adapters over the pool buildRepoAdapters opened against the mandatory
+// DATABASE_URL (migration 0010 already ran there; there is no in-memory
+// read model, ADR 0055).
 //
 // The Postgres configuration ALWAYS gets its own UnitOfWork over pool — not
 // the order use cases' one, which is nil unless EVENT_PUBLISHER=kafka — so
@@ -61,12 +61,6 @@ func buildPlannedCapacity(pool *pgxpool.Pool, logger *slog.Logger) *plannedCapac
 	pc := &plannedCapacity{
 		groupID: groupID,
 		siteID:  getenv(plannedCapacitySiteEnv, getenv("DEFAULT_SITE_ID", DefaultSiteId)),
-	}
-	if pool == nil {
-		logger.Info("database url not configured; using in-memory planned capacity read model")
-		pc.windows = memory.NewPlannedCapacityRepo()
-		pc.processed = memory.NewPlannedCapacityProcessedEventsRepo()
-		return pc
 	}
 	pc.windows = postgres.NewPlannedCapacityRepo(pool)
 	pc.processed = postgres.NewPlannedCapacityProcessedEventsRepo(pool)

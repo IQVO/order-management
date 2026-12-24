@@ -52,12 +52,16 @@ type ConfirmResult int
 
 const (
 	// ConfirmedNow: a PENDING line became CONFIRMED.
-	ConfirmedNow ConfirmResult = iota + 1
+	//
+	// The values are explicit rather than iota + 1 so that the zero value
+	// stays reserved for "no result" without arithmetic on the const line
+	// (TestConfirmResult_ValuesArePinnedOffTheZeroValue pins them).
+	ConfirmedNow ConfirmResult = 1
 	// ConfirmedLate: an UNCONFIRMED line became CONFIRMED (a late
 	// confirmation clears the problem).
-	ConfirmedLate
+	ConfirmedLate ConfirmResult = 2
 	// AlreadyConfirmed: the line was already CONFIRMED; nothing changed.
-	AlreadyConfirmed
+	AlreadyConfirmed ConfirmResult = 3
 )
 
 // Confirmation is the process-manager row of one released order line.

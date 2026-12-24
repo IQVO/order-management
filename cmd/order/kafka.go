@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 	"strings"
@@ -11,16 +12,20 @@ import (
 
 	inboundkafka "github.com/claudioed/order-management/internal/adapters/inbound/kafka"
 	kafkaadapter "github.com/claudioed/order-management/internal/adapters/outbound/kafka"
-	"github.com/claudioed/order-management/internal/adapters/outbound/memory"
 	"github.com/claudioed/order-management/internal/adapters/outbound/postgres"
 	"github.com/claudioed/order-management/internal/application/ports"
 	"github.com/claudioed/order-management/internal/application/usecases"
 	"github.com/claudioed/order-management/internal/domain/order"
 )
 
+// errKafkaPublisherNeedsBrokers is the ADR 0055 boot error for a Kafka
+// publisher with no broker list: there is deliberately no localhost default
+// to fall back on.
+var errKafkaPublisherNeedsBrokers = errors.New("EVENT_PUBLISHER=kafka requires KAFKA_BROKERS: there is no default broker list (no in-memory or log runtime for published events; ADR 0055)")
+
 // newRepromiseOrder builds the use case behind the RepromiseOrder
 // consumer (ADR 0014 §5 / ADR 0018).
-func newRepromiseOrder(orders ports.OrderRepo, publisher ports.EventPublisher, clock memory.SystemClock, promise order.PromisePolicy, repromiseProcessed ports.RepromiseProcessedEvents, uow ports.UnitOfWork, logger *slog.Logger, demand usecases.DemandProjectionPolicy) *usecases.RepromiseOrder {
+func newRepromiseOrder(orders ports.OrderRepo, publisher ports.EventPublisher, clock ports.Clock, promise order.PromisePolicy, repromiseProcessed ports.RepromiseProcessedEvents, uow ports.UnitOfWork, logger *slog.Logger, demand usecases.DemandProjectionPolicy) *usecases.RepromiseOrder {
 	return &usecases.RepromiseOrder{
 		Orders: orders, Promise: promise, Events: publisher, Clock: clock,
 		Processed: repromiseProcessed, Logger: logger, DemandProjection: demand, UnitOfWork: uow,
@@ -52,17 +57,23 @@ func newRepromiseConsumer(repromiseOrder *usecases.RepromiseOrder, logger *slog.
 }
 
 // buildKafkaPublishing wires the EVENT_PUBLISHER=kafka outbound side, on
-// top of whichever repos buildRepoAdapters already selected. Without
-// Postgres (in-memory dev run) events publish straight to the broker via
-// a fan-out publisher — exactly as before this rollout, there being no
-// transaction to bind an outbox row to. With Postgres, every event is
-// enqueued once per (event x encoder) — one row for the integration
-// topic, one for the analytics topic — in the SAME transaction as the
-// aggregate write (via ports.UnitOfWork), so the store and both topics
-// can never diverge from what actually happened; a background relay
-// (started in run()) drains the rows onto Kafka afterwards.
-func buildKafkaPublishing(orders ports.OrderRepo, pool *pgxpool.Pool, closeRepos func(), logger *slog.Logger) (ports.EventPublisher, ports.UnitOfWork, *postgres.OutboxRelay, func()) {
-	brokers := strings.Split(getenv("KAFKA_BROKERS", "localhost:9092"), ",")
+// top of the Postgres adapters buildRepoAdapters already selected. Every
+// event is enqueued once per (event x encoder) — one row for the
+// integration topic, one for the analytics topic — in the SAME
+// transaction as the aggregate write (via ports.UnitOfWork), so the store
+// and both topics can never diverge from what actually happened; a
+// background relay (started in run()) drains the rows onto Kafka
+// afterwards.
+//
+// KAFKA_BROKERS must be set (ADR 0055): a broker-less boot that "publishes"
+// to a default localhost address is exactly the silent-lost-event failure
+// this repo refuses. buildRepoAdapters has already validated it; the check
+// here guards direct callers of this function too.
+func buildKafkaPublishing(orders ports.OrderRepo, pool *pgxpool.Pool, closeRepos func(), logger *slog.Logger) (ports.EventPublisher, ports.UnitOfWork, *postgres.OutboxRelay, func(), error) {
+	brokers := splitBrokers(os.Getenv("KAFKA_BROKERS"))
+	if len(brokers) == 0 {
+		return nil, nil, nil, nil, errKafkaPublisherNeedsBrokers
+	}
 
 	// Integration encoder/writer: forwards OrderAllocated/
 	// OrderPartiallyAllocated/OrderRepromised onto
@@ -79,23 +90,6 @@ func buildKafkaPublishing(orders ports.OrderRepo, pool *pgxpool.Pool, closeRepos
 
 	logger.Info("event publisher configured", "publisher", "kafka",
 		"integration_topic", kafkaadapter.Topic, "analytics_topic", kafkaadapter.AnalyticsTopic, "brokers", brokers)
-
-	if pool == nil {
-		// Kafka configured but no Postgres (in-memory dev run): publish
-		// straight to the broker, exactly as before this rollout — there
-		// is no transaction to bind an outbox row to.
-		fanOut := kafkaadapter.NewFanOutPublisher(integration, analytics)
-		closeAll := func() {
-			if err := analytics.Close(); err != nil {
-				logger.Error("error closing analytics kafka writer", "error", err)
-			}
-			if err := writer.Close(); err != nil {
-				logger.Error("error closing kafka writer", "error", err)
-			}
-			closeRepos()
-		}
-		return fanOut, nil, nil, closeAll
-	}
 
 	uow := postgres.NewUnitOfWork(pool)
 	outboxPublisher := postgres.NewOutboxPublisher(pool, integration, analytics)
@@ -121,5 +115,5 @@ func buildKafkaPublishing(orders ports.OrderRepo, pool *pgxpool.Pool, closeRepos
 		closeRepos()
 	}
 
-	return outboxPublisher, uow, relay, closeAll
+	return outboxPublisher, uow, relay, closeAll, nil
 }

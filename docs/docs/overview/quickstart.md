@@ -2,7 +2,7 @@
 id: quickstart
 title: Quickstart
 sidebar_label: Quickstart
-description: Prerequisites, make targets, running cmd/order in memory, with Postgres and with the fleet Kafka broker, and the first curl calls with the responses a local run actually returned.
+description: Prerequisites, make targets, running cmd/order on Postgres (mandatory, ADR 0055) and with the fleet Kafka broker, and the first curl calls with the responses a local run actually returned.
 ---
 
 # Quickstart
@@ -16,7 +16,7 @@ description: Prerequisites, make targets, running cmd/order in memory, with Post
 | golangci-lint | v2.13.1 | `make lint`, `make check` |
 | lefthook | 1.7.0 or later | optional git hooks (`lefthook install`) |
 | Node.js | 20+ for `docs/`, 22 for `web/` | the docs site and the MFE |
-| The kind cluster from warehouse-infra | | only to talk to the fleet Kafka broker and the sibling services |
+| The k3s cluster from warehouse-infra | | only to talk to the fleet Kafka broker and the sibling services |
 
 ## Make targets
 
@@ -33,35 +33,11 @@ There is no `run` target: start a binary with `go run ./cmd/<name>`. The
 full list, including `bdd`, `contract`, `mutation-fast` and `vuln`, is on
 [Testing](/docs/development/testing).
 
-## Option A — in memory, no database
+## Option A — with Postgres (the only runtime)
 
-```bash
-go run ./cmd/order
-```
-
-With no `DATABASE_URL` the service uses in-memory repositories and the
-log event publisher. It needs nothing else to start. The first lines of a
-real run (trimmed):
-
-```text
-{"level":"INFO","msg":"telemetry configured","service_name":"order-management","service_version":"dev","environment":"local","otlp_endpoint":"localhost:4317"}
-{"level":"INFO","msg":"database url not configured; using in-memory adapters"}
-{"level":"WARN","msg":"inventory-storage client in permissive (no-op) mode; allocation will refuse to run",...}
-{"level":"WARN","msg":"product classification lookup in permissive (fail-open) mode; ...",...}
-{"level":"WARN","msg":"process-path catalogue source not configured; ReceiveOrder will skip path validation, ...",...}
-{"level":"WARN","msg":"KAFKA_BROKERS not configured; RepromiseOrder consumer will not run, OrderRepromised will never fire",...}
-{"level":"INFO","msg":"http server listening","addr":":8080"}
-```
-
-Every WARN line names an integration that is switched off and the
-variable that switches it on. With no OTel collector running, telemetry is
-dropped silently.
-
-In this mode `POST /orders` does **not** need an `Idempotency-Key`, and
-allocation never succeeds: the inventory client is permissive, so new
-orders stay `Received` with `Pending` lines.
-
-## Option B — with Postgres
+There is no in-memory mode (ADR 0055): `DATABASE_URL` is mandatory and the
+binary refuses to boot without it, naming the variable. A disposable local
+Postgres is enough:
 
 ```bash
 docker compose up -d postgres     # postgres:16 on localhost:5434, user/password/db "order"
@@ -70,13 +46,33 @@ export DATABASE_URL='postgres://order:order@localhost:5434/order?sslmode=disable
 go run ./cmd/order                # applies migrations/ before listening
 ```
 
-Migrations run at every boot; there is no separate step. With a database,
-`POST /orders` requires an `Idempotency-Key` header and the housekeeping
-sweeper runs hourly.
+A boot without `DATABASE_URL` fails immediately:
 
-## Option C — with Kafka and the sibling services
+```text
+{"level":"ERROR","msg":"service exited with error","error":"DATABASE_URL is required: order-management runs on real Postgres only (no in-memory mode; ADR 0055)"}
+```
 
-The fleet runs **one** Kafka broker, inside the kind cluster, reachable
+Migrations run at every boot; there is no separate step. `POST /orders`
+requires an `Idempotency-Key` header and the housekeeping sweeper runs
+hourly. The first lines of a real run (trimmed):
+
+```text
+{"level":"INFO","msg":"telemetry configured","service_name":"order-management","service_version":"dev","environment":"local","otlp_endpoint":"localhost:4317"}}
+{"level":"WARN","msg":"inventory-storage client in permissive (no-op) mode; allocation will refuse to run",...}}
+{"level":"WARN","msg":"product classification lookup in permissive (fail-open) mode; ...",...}}
+{"level":"WARN","msg":"process-path catalogue source not configured; ReceiveOrder will skip path validation, ...",...}}
+{"level":"WARN","msg":"KAFKA_BROKERS not configured; RepromiseOrder consumer will not run, OrderRepromised will never fire",...}}
+{"level":"INFO","msg":"http server listening","addr":":8080"}}
+```
+
+Every WARN line names an integration that is switched off and the
+variable that switches it on. With no OTel collector running, telemetry is
+dropped silently. With the permissive inventory client, allocation never
+succeeds: new orders stay `Received` with `Pending` lines.
+
+## Option B — with Kafka and the sibling services
+
+The fleet runs **one** Kafka broker, inside the k3s cluster, reachable
 from the host at `localhost:9092`. Bring the cluster up with
 warehouse-infra, then:
 
@@ -109,7 +105,7 @@ go run ./cmd/order
   the [runbook](/docs/operations/runbook)).
 - The fleet has no docker-compose broker: `docker-compose.kafka.yml` was
   removed from this repository (it bound `localhost:9092`, the same port
-  as the kind cluster's broker). Use the cluster's broker.
+  as the k3s cluster's broker). Use the cluster's broker.
 - `INVENTORY_STORAGE_BASE_URL` above goes through Kong; any URL that
   reaches inventory-storage works.
 
@@ -122,10 +118,9 @@ there.
 
 ## First calls
 
-These are the responses of a local in-memory run (Option A, plus
-`PLANNED_CAPACITY_CONSUMER_GROUP=docs-local` and
-`PLANNED_CAPACITY_SITE_ID=SIM1` so that `/planned-capacity` exists),
-captured on 2026-10-12.
+These are the responses of a local run on the disposable Postgres above
+(Option A, plus `PLANNED_CAPACITY_CONSUMER_GROUP=docs-local` and
+`PLANNED_CAPACITY_SITE_ID=SIM1` so that `/planned-capacity` exists).
 
 ```bash
 curl -s localhost:8080/healthz
@@ -138,41 +133,43 @@ curl -s localhost:8080/readyz
 **Receive an order.** `allowPartialShipment` defaults to `false`
 (ship-complete) and `releaseOnAllocation` to `true`. There is no `pathId`
 in the request: `PathSelectionPolicy` picks it (the default `pick` without
-a catalogue). Add `-H "Idempotency-Key: $(uuidgen)"` when the service has
-a database.
+a catalogue). The `Idempotency-Key` header is mandatory (ADR 0023, ADR
+0048) — there is no in-memory mode, so the middleware is always on (ADR 0055).
 
 ```bash
 curl -s -i -X POST localhost:8080/orders \
   -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $(uuidgen)" \
   -d '{"allowPartialShipment":false,
        "lines":[{"sku":"SKU-1","quantity":2},
                 {"sku":"SKU-2","quantity":1,"giftWrap":true}]}'
 # HTTP/1.1 201 Created
-# Location: /orders/ord-1
-# {"id":"ord-1","status":"Received","allowPartialShipment":false,"releaseOnAllocation":true,
+# Location: /orders/ord-<uuid>
+# {"id":"ord-<uuid>","status":"Received","allowPartialShipment":false,"releaseOnAllocation":true,
 #  "lines":[{"lineNo":1,"sku":"SKU-1","quantity":2,"pathId":"pick","giftWrap":false,"status":"Pending"},
 #           {"lineNo":2,"sku":"SKU-2","quantity":1,"pathId":"pick","giftWrap":true,"status":"Pending"}]}
 ```
 
-In memory the ids are `ord-1`, `ord-2`, …. With inventory-storage in
-`http` mode and stock available, the same call allocates and releases the
-lines in the same request and answers with `"status":"Released"`, a
-`promiseDate` and a `reservationId` per line.
+The id is `ord-` plus a UUID minted by the Postgres repository (`ord-1`,
+`ord-2`, … is only the in-memory test double's sequence, which no binary
+uses). With inventory-storage in `http` mode and stock available, the same
+call allocates and releases the lines in the same request and answers with
+`"status":"Released"`, a `promiseDate` and a `reservationId` per line.
 
 **Read it back, and try the commands:**
 
 ```bash
-curl -s localhost:8080/orders/ord-1
+curl -s localhost:8080/orders/ord-<uuid>
 # 200, same body as above
 
-curl -s -X POST localhost:8080/orders/ord-1/allocation-retries
+curl -s -X POST localhost:8080/orders/ord-<uuid>/allocation-retries
 # 409 {"type":"https://errors.order-management.warehouse-systems.dev/no-backordered-lines",
 #      "title":"Order has no backordered lines to retry","status":409,...}
 
-curl -s -X POST localhost:8080/orders/ord-1/releases
+curl -s -X POST localhost:8080/orders/ord-<uuid>/releases
 # 409 {"type":".../order-not-held","title":"Order was not held at intake and has nothing to release on demand",...}
 
-curl -s -i -X DELETE localhost:8080/orders/ord-1
+curl -s -i -X DELETE localhost:8080/orders/ord-<uuid>
 # HTTP/1.1 204 No Content     (the order is now Cancelled; nothing was released)
 ```
 
@@ -225,6 +222,7 @@ go run ./cmd/mcp
 
 # Analytics writer and reader: both need an analytical database
 export ANALYTICS_DATABASE_URL='postgres://order:order@localhost:5434/order_analytics?sslmode=disable'
+export KAFKA_BROKERS=localhost:9092               # required by the projector (ADR 0056): no default broker
 go run ./cmd/order-projector     # consumes warehouse.order-management.analytics, admin :8091
 go run ./cmd/order-reports       # :8092
 curl -s 'localhost:8092/reports/funnel?from=2026-10-01T00:00:00Z&to=2026-10-02T00:00:00Z'

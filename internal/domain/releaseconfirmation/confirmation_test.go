@@ -250,3 +250,31 @@ func TestRehydrate_CopiesTheTimesSoACallerCannotMutateTheRow(t *testing.T) {
 		t.Fatal("ConfirmedAt hands out a pointer into the aggregate")
 	}
 }
+
+// TestConfirmResult_ValuesArePinnedOffTheZeroValue pins the numeric
+// contract of ConfirmResult. The three results are exactly 1, 2 and 3, so
+// they are pairwise distinct and the zero value is none of them: a caller
+// that forgets to assign the result of Confirm can never read it as one of
+// the real outcomes. Confirm only ever returns the named constants, so
+// their ordering carries no meaning — the values are pinned, not ranked.
+func TestConfirmResult_ValuesArePinnedOffTheZeroValue(t *testing.T) {
+	tests := []struct {
+		result releaseconfirmation.ConfirmResult
+		want   int
+	}{
+		{releaseconfirmation.ConfirmedNow, 1},
+		{releaseconfirmation.ConfirmedLate, 2},
+		{releaseconfirmation.AlreadyConfirmed, 3},
+	}
+	for _, tt := range tests {
+		if int(tt.result) != tt.want {
+			t.Fatalf("ConfirmResult(%d) = %d, want %d", tt.result, int(tt.result), tt.want)
+		}
+	}
+	var unset releaseconfirmation.ConfirmResult
+	for _, tt := range tests {
+		if unset == tt.result {
+			t.Fatalf("the zero ConfirmResult equals result %d; an unset result must not be a real one", int(tt.result))
+		}
+	}
+}

@@ -144,7 +144,7 @@ func TestRepromiseConsumer_PoisonMessage_GoesToDeadLetterTopicWithoutBlockingPar
 	defer func() { _ = dlqReader.Close() }()
 
 	poisonRef := usecases.WorkUnitID(poisonOrderID, 1)
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer func() { _ = writer.Close() }()
 	if err := writer.WriteMessages(ctx, kafkago.Message{
 		Key:   []byte(poisonEventID),
@@ -316,7 +316,7 @@ func TestRepromiseConsumer_LegacyFlatMessage_DeadLetteredWithoutRetry(t *testing
 
 	orderRef := usecases.WorkUnitID(orderID, 1)
 	legacy := []byte(fmt.Sprintf(`{"event_id":"legacy-1","event_type":"TaskCPTMissed","occurred_at":"2026-09-01T00:00:00Z","source":"fulfillment-execution","data":{"task_id":"t1","order_ref":%q}}`, orderRef))
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer func() { _ = writer.Close() }()
 	if err := writer.WriteMessages(ctx,
 		kafkago.Message{Key: []byte("legacy-1"), Value: legacy},

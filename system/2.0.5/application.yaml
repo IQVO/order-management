@@ -1,0 +1,34 @@
+# order-management 2.0.5 (v2.0.5, 02c4078) - System Assets & Interaction Standard v0.4
+apiVersion: warehouse/application/v1
+application:
+  id: order-management
+  name: Order Management
+  kind: bounded-context
+  version: 2.0.5
+  description: Order Management — the warehouse-systems fleet's Open Host Service for order intake, per-line
+    stock allocation, promise-date calculation, and release
+  repository: https://github.com/IQVO/order-management
+  owners:
+  - claudioed
+  lifecycle: production
+subdomain:
+  id: wes
+  name: WES
+  summary: 'Warehouse Execution System: planning, releasing and executing work on the floor.'
+boundedContext:
+  id: order-management
+  name: Order Management
+  classification: Generic/Supporting
+  tier: WES, upstream front door
+  purpose: Order intake, allocation, promise dates and release. The front door of the fleet; consumes
+    its upstreams through their published contracts only.
+  publishes:
+  - warehouse.order-management.analytics
+  - warehouse.order-management.events
+tags:
+- order
+- order-line
+- allocation
+- planned-capacity
+assets: system-assets.yaml
+interactions: interactions.yaml

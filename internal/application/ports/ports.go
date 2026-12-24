@@ -159,8 +159,12 @@ type ReservationRequest struct {
 // ReservationResult carries back the only piece of inventory-storage's
 // reservation this context stores: its id, needed to revoke on
 // cancellation. Reservation state itself stays owned by inventory-storage.
+//
+// Allocations (ADR 0058) are the bins and containers the reservation drew
+// from, decoded from the same response; empty when the response has none.
 type ReservationResult struct {
 	ReservationID string
+	Allocations   []shared.LineAllocation
 }
 
 // InventoryReservationClient is the outbound port for inventory-storage's

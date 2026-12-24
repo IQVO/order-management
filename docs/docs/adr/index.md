@@ -71,3 +71,7 @@ new record.
 | [0052](./0052-consume-capacity-plan-superseded.md) | Consume CapacityPlanSuperseded: a superseded plan stops constraining orders | Accepted |
 | [0053](./0053-match-planned-capacity-by-plan-site-id.md) | Match planned capacity to an order's site by the plan's site_id | Accepted |
 | [0054](./0054-idempotency-replay-classes.md) | Every problem type has an idempotency replay class; a retryable refusal is not stored | Accepted |
+| [0055](./0055-postgres-and-kafka-are-the-only-runtime.md) | Postgres and Kafka are the only runtime | Accepted |
+| [0056](./0056-the-projector-dials-only-configured-brokers.md) | The projector dials only configured brokers | Accepted |
+| [0057](./0057-the-outbox-relay-emits-the-producer-span.md) | The outbox relay emits the producer span | Accepted |
+| [0058](./0058-allocation-events-carry-the-reservation-bins-and-containers.md) | OrderAllocated/OrderPartiallyAllocated lines carry the reservation's bins and containers | Accepted |

@@ -108,24 +108,18 @@ type productClassification struct {
 }
 
 // buildProductClassification selects the lookup adapter for cfg. In kafka
-// mode it uses the Postgres copy when pool is non-nil (migration 0011 ran
-// in buildRepoAdapters) and the in-memory copy otherwise. The Postgres
-// configuration ALWAYS gets its own UnitOfWork over pool, so the claim and
-// the upsert commit atomically regardless of EVENT_PUBLISHER; a nil
-// *postgres.UnitOfWork is never boxed into the interface.
+// mode it uses the Postgres copy over the pool buildRepoAdapters opened
+// against the mandatory DATABASE_URL (migration 0011 ran there; there is no
+// in-memory copy, ADR 0055). The Postgres configuration ALWAYS gets its own
+// UnitOfWork over pool, so the claim and the upsert commit atomically
+// regardless of EVENT_PUBLISHER; a nil *postgres.UnitOfWork is never boxed
+// into the interface.
 func buildProductClassification(cfg classificationConfig, pool *pgxpool.Pool, logger *slog.Logger) *productClassification {
 	pc := &productClassification{cfg: cfg}
 	if cfg.mode != classificationModeKafka {
 		logger.Warn("product classification lookup in permissive (fail-open) mode; path eligibility routing will see no derived product attributes",
 			"hint", "set "+productClassificationModeEnv+"=kafka and "+productClassificationGroupEnv+" for a real deployment (ADR 0036)")
 		pc.lookup = productclassificationcopy.NewPermissiveLookup()
-		return pc
-	}
-	if pool == nil {
-		logger.Warn("database url not configured; using the in-memory product classification copy (empty on every start)")
-		store := productclassificationcopy.NewMemoryStore()
-		pc.lookup, pc.copy = store, store
-		pc.processed = productclassificationcopy.NewMemoryProcessedEvents()
 		return pc
 	}
 	store := productclassificationcopy.NewPostgresStore(pool, logger)

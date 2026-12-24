@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/claudioed/order-management/internal/application/ports"
+	"github.com/claudioed/order-management/internal/domain/shared"
 )
 
 // DefaultTimeout bounds a single call to inventory-storage, so a slow or
@@ -120,10 +121,30 @@ func lineNoField(lineNo int) *int {
 }
 
 // reservationResponse mirrors inventory-storage's Reservation response.
-// Only `id` is consumed: this context stores the reference and nothing
-// else, because inventory-storage owns reservation state.
+// `id` is the reference this context stores; `allocations` (ADR 0058) are
+// decoded for the allocation-detail mode and are optional: inventory-storage
+// owns reservation state, this context only relays where the stock sits.
 type reservationResponse struct {
-	ID string `json:"id"`
+	ID          string               `json:"id"`
+	Allocations []allocationResponse `json:"allocations,omitempty"`
+}
+
+// allocationResponse mirrors inventory-storage's Allocation (ADR 0025, 0054).
+type allocationResponse struct {
+	BinID       string `json:"binId"`
+	ContainerID string `json:"containerId"`
+	Quantity    int    `json:"quantity"`
+}
+
+func toLineAllocations(in []allocationResponse) []shared.LineAllocation {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]shared.LineAllocation, len(in))
+	for i, a := range in {
+		out[i] = shared.LineAllocation{BinID: a.BinID, ContainerID: a.ContainerID, Quantity: a.Quantity}
+	}
+	return out
 }
 
 // Reserve calls POST /reservations for one order line.
@@ -168,7 +189,7 @@ func (c *Client) Reserve(ctx context.Context, req ports.ReservationRequest) (por
 		if decoded.ID == "" {
 			return ports.ReservationResult{}, fmt.Errorf("%w: %w: 2xx response carried no reservation id", ports.ErrDownstreamUnavailable, ErrUnexpectedStatus)
 		}
-		return ports.ReservationResult{ReservationID: decoded.ID}, nil
+		return ports.ReservationResult{ReservationID: decoded.ID, Allocations: toLineAllocations(decoded.Allocations)}, nil
 	case http.StatusConflict:
 		if isKeyReused(resp.Body) {
 			return ports.ReservationResult{}, fmt.Errorf("%w: %w: 409 idempotency-key-reused", ports.ErrDownstreamUnavailable, ErrUnexpectedStatus)

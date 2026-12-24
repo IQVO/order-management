@@ -14,6 +14,9 @@ type OrderLine struct {
 	giftWrap      bool
 	status        LineStatus
 	reservationID *string
+	// allocations (ADR 0058): where the reservation drew from; nil unless
+	// the allocation-detail mode recorded them.
+	allocations []shared.LineAllocation
 }
 
 // NewOrderLine validates and constructs a line in LinePending state.
@@ -72,4 +75,22 @@ func (l *OrderLine) ReservationID() *string {
 	}
 	id := *l.reservationID
 	return &id
+}
+
+// Allocations returns a copy of the bin/container draws recorded for this
+// line (ADR 0058); nil when none were recorded.
+func (l *OrderLine) Allocations() []shared.LineAllocation {
+	if len(l.allocations) == 0 {
+		return nil
+	}
+	return append([]shared.LineAllocation(nil), l.allocations...)
+}
+
+// RestoreAllocations sets the allocations on a rehydrated line. Only outbound
+// repository adapters call it, beside RehydrateOrderLine.
+func (l *OrderLine) RestoreAllocations(a []shared.LineAllocation) {
+	l.allocations = append([]shared.LineAllocation(nil), a...)
+	if len(a) == 0 {
+		l.allocations = nil
+	}
 }

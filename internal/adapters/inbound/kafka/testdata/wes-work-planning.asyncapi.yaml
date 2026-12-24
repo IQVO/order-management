@@ -483,8 +483,45 @@ channels:
           - $ref: "#/components/messages/StockReserved"
           - $ref: "#/components/messages/ReservationRevoked"
 
+  warehouse.material-flow-control.events:
+    description: >-
+      material-flow-control's integration topic, CONSUMED by this service
+      (owned by that bounded context; listed here read-only for orientation,
+      mirroring its own apis/asyncapi.yaml). Key = `<subsystem_kind>/<subsystem_id>`
+      for the capacity snapshot. This service consumes only
+      SubsystemCapacityChanged (ADR-0052) and commits past every other type on
+      the topic.
+    publish:
+      operationId: consumeAutomationCapacityEvents
+      summary: Keep the automation capacity read model current.
+      description: >-
+        A dedicated consumer reads this topic under the stable consumer group
+        `AUTOMATION_CAPACITY_CONSUMER_GROUP`, only when
+        `AUTOMATION_CAPACITY_MODE` is `observe` or `enforce` (default off: no
+        consumer and no read of the topic). It claims the CloudEvents `id` and
+        stores the snapshot in ONE transaction. A message that is not a valid
+        CloudEvent is WARN-logged and skipped; a payload that can never be
+        applied is dead-lettered at once to
+        `warehouse.material-flow-control.events.dlq`, any other failure is
+        retried and then dead-lettered.
+      message:
+        oneOf:
+          - $ref: "#/components/messages/SubsystemCapacityChanged"
+
 components:
   messages:
+    SubsystemCapacityChanged:
+      name: SubsystemCapacityChanged
+      title: Subsystem capacity changed (consumed)
+      summary: The aggregated capacity of the AMR fleet, an AS/RS or a station changed.
+      description: >-
+        `type` =
+        `com.warehouse.wes.material-flow-control.subsystemcapacity.SubsystemCapacityChanged`.
+        material-flow-control's own contract is authoritative; restated here
+        are the fields this consumer reads.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: "#/components/schemas/SubsystemCapacityChangedEvent"
     WorkUnitCreated:
       name: WorkUnitCreated
       title: Work Unit Created
@@ -1170,6 +1207,10 @@ components:
         `warehouse.work-planning.events`; the published `data` carries only
         `path_id`. Consumers wanting the depth and rate numbers should read
         the telemetry projection over REST rather than infer them here.
+        Two producers (ADR-0057): the owner-side sampler in `cmd/wes` raises
+        it on its own once per rising edge (and again after
+        `FLOW_SAMPLER_REASSERT_INTERVAL` while the breach lasts), and the
+        `SampleBacklog` command raises it on every qualifying call.
       contentType: application/cloudevents+json
       tags:
         - name: workpool
@@ -1243,7 +1284,8 @@ components:
         threshold and the recommendation is to throttle upstream release —
         the rope in Drum-Buffer-Rope pulling back on a saturated buffer.
         Actively published to `warehouse.work-planning.events`; the published
-        `data` carries only `path_id`.
+        `data` carries only `path_id`. Also raised by the owner-side sampler
+        in `cmd/wes`, once per rising edge (ADR-0057).
       contentType: application/cloudevents+json
       tags:
         - name: workpool
@@ -1275,6 +1317,8 @@ components:
         the recommendation is to move heads onto the path instead. Actively
         published to `warehouse.work-planning.events`; the published `data`
         carries only `path_id`. Workforce Management is the intended reader.
+        Also raised by the owner-side sampler in `cmd/wes`, once per rising
+        edge (ADR-0057).
       contentType: application/cloudevents+json
       tags:
         - name: workpool
@@ -1618,6 +1662,31 @@ components:
       payload:
         $ref: "#/components/schemas/ProductPackLevelMeasuredEvent"
   schemas:
+    SubsystemCapacityChangedEvent:
+      type: object
+      required: [specversion, id, source, type, data]
+      properties:
+        specversion: {type: string, const: "1.0"}
+        id: {type: string}
+        source: {type: string}
+        type:
+          type: string
+          const: com.warehouse.wes.material-flow-control.subsystemcapacity.SubsystemCapacityChanged
+        data:
+          type: object
+          required: [subsystem_kind, subsystem_id, status, units_total, units_available, open_work, capacity_per_hour, buffer_limit, occupied, queue_depth, measured_at]
+          properties:
+            subsystem_kind: {type: string, enum: [AMR_FLEET, ASRS, STATION]}
+            subsystem_id: {type: string}
+            status: {type: string, enum: [AVAILABLE, DEGRADED, UNAVAILABLE]}
+            units_total: {type: integer, minimum: 0}
+            units_available: {type: integer, minimum: 0}
+            open_work: {type: integer, minimum: 0}
+            capacity_per_hour: {type: integer, minimum: 0}
+            buffer_limit: {type: integer, minimum: 0}
+            occupied: {type: integer, minimum: 0}
+            queue_depth: {type: integer, minimum: 0}
+            measured_at: {type: string, format: date-time}
     CloudEventBase:
       type: object
       title: CloudEvent 1.0 context attributes
@@ -2715,6 +2784,18 @@ components:
                         forward-pick face, ADR-0048). Absent when neither
                         exists — the unit then completes exactly as before.
                       example: BIN-A1
+                    container_id:
+                      type: string
+                      description: >-
+                        OPTIONAL (ADR-0053). Licence plate of the container
+                        (tote) the pick is taken from. Present only when
+                        `PICK_SOURCE_MODE=allocation` and the order line
+                        carried EXACTLY ONE allocation naming a container
+                        (order-management ADR 0058): then `from_bin` is that
+                        allocation's bin too. Absent for every other pick
+                        (a line over several totes carries none). 1-64
+                        characters of `[A-Za-z0-9._-]`.
+                      example: TOTE-0001
                 case_break:
                   type: object
                   description: >-

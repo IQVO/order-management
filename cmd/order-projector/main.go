@@ -36,6 +36,12 @@ const telemetryFlushTimeout = 5 * time.Second
 // it.
 var errMissingAnalyticsURL = errors.New("ANALYTICS_DATABASE_URL is required")
 
+// errProjectorNeedsBrokers is the ADR 0056 boot error for the analytics
+// consumer with no broker list: there is deliberately no localhost default
+// to fall back on (ADR 0055's rule for cmd/order's publisher, extended to
+// this binary).
+var errProjectorNeedsBrokers = errors.New("order-projector requires KAFKA_BROKERS: there is no default broker list (the analytics topic is its only input; ADR 0056)")
+
 func main() {
 	if err := run(); err != nil {
 		slog.Error("order-projector exited with error", "error", err)
@@ -71,6 +77,13 @@ func run() error {
 	logger := newLogger(getenv("LOG_LEVEL", "info"))
 	slog.SetDefault(logger)
 
+	// ADR 0056: validate the runtime configuration BEFORE telemetry, the
+	// admin listener or any dial; every problem is an error naming its
+	// variable (as cmd/order's validateBootEnv does, ADR 0055).
+	if err := validateBootEnv(); err != nil {
+		return err
+	}
+
 	flushTelemetry, err := setupTelemetry(logger)
 	if err != nil {
 		return err
@@ -81,10 +94,7 @@ func run() error {
 
 	adminAddr := getenv("ADMIN_ADDR", ":8091")
 	analyticsURL := os.Getenv("ANALYTICS_DATABASE_URL")
-	if analyticsURL == "" {
-		return errMissingAnalyticsURL
-	}
-	kafkaBrokers := strings.Split(getenv("KAFKA_BROKERS", "localhost:9092"), ",")
+	kafkaBrokers := splitBrokers(os.Getenv("KAFKA_BROKERS"))
 	migrationsPath := getenv("ANALYTICS_MIGRATIONS_PATH", "migrations/analytics")
 
 	// The projector owns the analytical schema: run its migrations on
@@ -156,6 +166,36 @@ func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(ctx)
+}
+
+// validateBootEnv enforces the ADR 0056 runtime: the projector is the
+// writer of the analytical database (ANALYTICS_DATABASE_URL mandatory) and
+// dials only configured brokers (KAFKA_BROKERS mandatory, no localhost
+// default). It runs BEFORE telemetry, the admin listener or any dial, and
+// every problem is an error naming its variable, so a misconfigured
+// deployment fails fast at boot instead of coming up "healthy" on a broker
+// list nobody configured.
+func validateBootEnv() error {
+	if strings.TrimSpace(os.Getenv("ANALYTICS_DATABASE_URL")) == "" {
+		return errMissingAnalyticsURL
+	}
+	if len(splitBrokers(os.Getenv("KAFKA_BROKERS"))) == 0 {
+		return errProjectorNeedsBrokers
+	}
+	return nil
+}
+
+// splitBrokers parses the comma-separated KAFKA_BROKERS list, trimming
+// whitespace and dropping empty entries (so a blank or comma-only value is
+// "unset", the same reading cmd/order gives it).
+func splitBrokers(raw string) []string {
+	var out []string
+	for _, b := range strings.Split(raw, ",") {
+		if b = strings.TrimSpace(b); b != "" {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 // waitForStop blocks until a termination signal arrives (nil: shut down

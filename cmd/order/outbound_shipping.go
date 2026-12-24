@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	inboundkafka "github.com/claudioed/order-management/internal/adapters/inbound/kafka"
-	"github.com/claudioed/order-management/internal/adapters/outbound/memory"
 	"github.com/claudioed/order-management/internal/adapters/outbound/postgres"
 	"github.com/claudioed/order-management/internal/application/ports"
 	"github.com/claudioed/order-management/internal/application/usecases"
@@ -115,8 +114,8 @@ func parseOutboundShippingConfig(in outboundShippingEnv) (outboundShippingConfig
 // recompute, same repromise_processed_events idempotency gate, same
 // demand projection) — so one CloudEvents id can never be evaluated
 // twice by either path.
-func startOutboundShippingConsumer(cfg outboundShippingConfig, pool *pgxpool.Pool, orders ports.OrderRepo, publisher ports.EventPublisher, uow ports.UnitOfWork, clock memory.SystemClock, promise order.PromisePolicy, repromiseProcessed ports.RepromiseProcessedEvents, demand usecases.DemandProjectionPolicy, logger *slog.Logger, deaths *consumerdeath.Deaths) (stop func()) {
-	if !cfg.enabled() || pool == nil {
+func startOutboundShippingConsumer(cfg outboundShippingConfig, pool *pgxpool.Pool, orders ports.OrderRepo, publisher ports.EventPublisher, uow ports.UnitOfWork, clock ports.Clock, promise order.PromisePolicy, repromiseProcessed ports.RepromiseProcessedEvents, demand usecases.DemandProjectionPolicy, logger *slog.Logger, deaths *consumerdeath.Deaths) (stop func()) {
+	if !cfg.enabled() {
 		return func() {}
 	}
 	confirm := &usecases.ConfirmShipment{

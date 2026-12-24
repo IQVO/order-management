@@ -60,7 +60,8 @@ channels:
       description: Receive the TaskAvailable, TaskClaimed, TaskCompleted, TaskCPTMissed, PackageManifested,
         PackageDiverted, WeightDiscrepancyDetected, TransferPicked, TransferDispatched and TransferArrived
         CloudEvents this bounded context publishes — plus the pick-batching WorkBatchFormed,
-        WorkBatchCompleted and WorkBatchAbandoned (ADR 0063, published only with PICK_BATCH_MODE on).
+        WorkBatchCompleted and WorkBatchAbandoned (ADR 0063, published only with PICK_BATCH_MODE on)
+        and TaskTransportExhausted (ADR 0067, published only with MATERIAL_FLOW_CONTROL_MODE=http).
       tags:
       - name: fulfillment-execution
       message:
@@ -78,6 +79,7 @@ channels:
         - $ref: '#/components/messages/WorkBatchFormed'
         - $ref: '#/components/messages/WorkBatchCompleted'
         - $ref: '#/components/messages/WorkBatchAbandoned'
+        - $ref: '#/components/messages/TaskTransportExhausted'
   warehouse.fulfillment.analytics:
     description: Internal analytics stream (ADR-0012), keyed by aggregate id; read by this service's own
       analytics projector.
@@ -102,6 +104,7 @@ channels:
         - $ref: '#/components/messages/AnalyticsWorkBatchFormed'
         - $ref: '#/components/messages/AnalyticsWorkBatchCompleted'
         - $ref: '#/components/messages/AnalyticsWorkBatchAbandoned'
+        - $ref: '#/components/messages/AnalyticsTaskTransportExhausted'
   warehouse.work-planning.events:
     description: wes-work-planning's integration topic; this service consumes WorkReleased from it (consumer
       group `WORK_RELEASED_CONSUMER_GROUP`, default `fulfillment-execution`).
@@ -175,6 +178,59 @@ channels:
       - name: consumed
       message:
         $ref: '#/components/messages/InterleavingHintIssued'
+  warehouse.facility.events:
+    description: facility-layout's integration topic (key and `subject` = the aggregate the event is about,
+      that is the aisle id or the location code). facility-layout publishes its whole Published Language here; this
+      service applies four types into its local layout copy (ADR 0073), under the consumer group from
+      `FACILITY_LAYOUT_CONSUMER_GROUP`, only while `EQUIPMENT_REQUIREMENTS` is `shadow` or `on` (default
+      `off`, no consumer starts). Every other type on the topic is ignored and committed past.
+    publish:
+      operationId: receiveFacilityLayoutEvents
+      summary: Receive the aisle access profile and the slot handling unit from facility-layout (ADR 0073).
+      description: AisleAccessProfileDeclared replaces the access profile of an aisle (a default class and a
+        class per level) and, when it carries neither field, deletes it. LocationSlotHandlingUnitDeclared and
+        LocationSlotRegistered (when it carries the optional `handlingUnit`) set the handling unit of a slot;
+        LocationSlotDecommissioned deletes it. The CloudEvents `id` claim (`processed_events`) and the write
+        commit in ONE transaction; the offset is committed afterwards (at-least-once). An occurrence older than
+        the one already stored for its aisle or slot is ignored, never an error. A message that is not a valid
+        CloudEvent, or whose payload breaks the contract, is logged at WARN and skipped. The copy is read when a
+        task is created to derive the equipment the task needs (ADR 0072); nothing here calls facility-layout.
+      tags:
+      - name: consumed
+      message:
+        oneOf:
+        - $ref: '#/components/messages/AisleAccessProfileDeclared'
+        - $ref: '#/components/messages/LocationSlotRegistered'
+        - $ref: '#/components/messages/LocationSlotHandlingUnitDeclared'
+        - $ref: '#/components/messages/LocationSlotDecommissioned'
+  warehouse.material-flow-control.events:
+    description: material-flow-control's integration topic (key and `subject` = the transport order id,
+      or the transport request id for TransportRejected). This service consumes exactly five of its types
+      (TransportAccepted, TransportRejected, ContainerArrivedAtStation, TransportCompleted, TransportFailed)
+      under the consumer group from `MATERIAL_FLOW_CONTROL_CONSUMER_GROUP` (default
+      `fulfillment-execution.material-flow-control-events`), only when `MATERIAL_FLOW_CONTROL_MODE=http`
+      (default `off`, no consumer starts). ContainerSentToClarification and SubsystemCapacityChanged, and
+      every other type on the topic, are committed past with a log line. A fact for a transport request id
+      this service never issued is an explicit logged skip, never a dead letter.
+    publish:
+      operationId: receiveMaterialFlowControlFacts
+      summary: Receive the transport facts of material-flow-control (plan 05b, ADR 0067).
+      description: material-flow-control publishes the outcome of every transport request here. The CloudEvents
+        `id` claim (`processed_events`) and the task mutation commit in ONE transaction; the offset is committed
+        afterwards (at-least-once). A transient failure retries in-process and is then dead-lettered to
+        `warehouse.material-flow-control.events.dlq`; a payload that breaks the contract is dead-lettered at once.
+        Dispatch is on the full CloudEvents `type`. This service sends the requests over REST (`POST
+        /transport-requests`, material-flow-control's openapi) and never reads the asrs-control or
+        amr-fleet-control topics; equipment vocabulary stays behind that one door.
+      tags:
+      - name: consumed
+      message:
+        oneOf:
+        - $ref: '#/components/messages/TransportAccepted'
+        - $ref: '#/components/messages/TransportRejected'
+        - $ref: '#/components/messages/ContainerArrivedAtStation'
+        - $ref: '#/components/messages/TransportCompleted'
+        - $ref: '#/components/messages/TransportFailed'
 components:
   messages:
     TaskCompleted:
@@ -186,7 +242,9 @@ components:
         order reference, so Work Planning can call RecordCompletion), and `associate_id`, `duration_seconds`,
         `task_type` for labor-performance (ADR-0014, ADR-0023), and the optional `order_ref` (the order
         key inventory-storage uses to confirm picks, ADR-0040) and `line_no` (the order line, so it can
-        confirm that line's reservation, ADR-0041). A RELOCATE task's TaskCompleted also carries the
+        confirm that line's reservation, ADR-0041), and the optional `site_id` (the site the work was
+        done at, so warehouse-planning credits the completion to it, ADR-0070). A RELOCATE task's
+        TaskCompleted also carries the
         executed slot-plan move in the additive fields `sku`, `from_bin`, `to_bin`, `quantity` and
         `relocation_ref` (ADR-0047), which inventory-storage applies to its ledger as a RelocateStock
         (its ADR 0039); they are omitted on every other task type. A REPLENISH task's TaskCompleted
@@ -273,6 +331,16 @@ components:
                     the pick of exactly that line's reservation. Optional and additive (the event stays
                     v1) and omitted when unknown (transfer work, a release without line_no, or an older
                     task). Never derived from the work_unit_id.
+                site_id:
+                  type: string
+                  pattern: ^[A-Z0-9]+$
+                  description: The site the completed task's work was done at (ADR-0070; additive, the
+                    event stays v1). The first known of the order site (WorkReleased.site_id kept on order
+                    work, ADR-0065; PACK inherits it from PICK), the placement site (the pick plan's
+                    site, or the site segment of a RELOCATE or REPLENISH bin) and the transfer site. A
+                    value that does not match the pattern is dropped. Omitted when the task knows no
+                    site (never an empty string), so the payload bytes of such a task are unchanged.
+                    Never derived from a task id, a work unit id or a bin prefix.
                 sku:
                   type: string
                   minLength: 1
@@ -350,6 +418,7 @@ components:
             task_type: PICK
             order_ref: order-8a1f
             line_no: 2
+            site_id: WH1
       - name: taskCompletedRelocate
         summary: A RELOCATE task (a Vacate move, destination scanned) - the additive relocation fields
           are present and order_ref / line_no are absent (ADR-0047).
@@ -1299,8 +1368,10 @@ components:
       name: AnalyticsItemPicked
       title: ItemPicked
       summary: Analytics occurrence of ItemPicked for the throughput data product.
-      description: A Pick task recorded an item retrieval. Published on the internal `warehouse.fulfillment.analytics`
-        topic (ADR-0012) and consumed only by this service's own analytics projector (`cmd/fulfillment-projector`).
+      description: A Pick task recorded an item retrieval, once per ACCEPTED pick scan (ADR 0069), never per
+        each and never from the confirm-pick completion. Published on the internal `warehouse.fulfillment.analytics`
+        topic (ADR-0012) and consumed only by this service's own analytics projector (`cmd/fulfillment-projector`),
+        which acknowledges and ignores it.
       contentType: application/cloudevents+json
       tags:
       - name: task
@@ -1345,6 +1416,37 @@ components:
                   - REBIN
                   description: The task's process path, enriched via a TaskRepo lookup; empty when the
                     task cannot be found.
+                sku:
+                  type: string
+                  description: Optional (ADR 0069). The scanned pack's SKU; omitted when empty.
+                gtin:
+                  type: string
+                  description: Optional (ADR 0069). The scanned GTIN; omitted when empty.
+                level:
+                  type: string
+                  enum:
+                  - EACH
+                  - CASE
+                  description: Optional (ADR 0069). The scanned pack level; omitted when unknown.
+                added_eaches:
+                  type: integer
+                  minimum: 1
+                  description: Optional (ADR 0069). Eaches this scan added (count, or count x unitsPerPack for a CASE pick).
+                picked_eaches:
+                  type: integer
+                  minimum: 1
+                  description: Optional (ADR 0069). Eaches confirmed so far, including this scan.
+                planned_eaches:
+                  type: integer
+                  minimum: 1
+                  description: Optional (ADR 0069). The pick plan's quantity in eaches.
+                order_ref:
+                  type: string
+                  description: Optional (ADR 0069). The upstream order id; omitted when the task has none.
+                line_no:
+                  type: integer
+                  minimum: 1
+                  description: Optional (ADR 0069). The order line; omitted when unknown.
       examples:
       - name: analyticsItemPicked
         headers:
@@ -1362,6 +1464,14 @@ components:
           data:
             task_id: t1
             task_type: PICK
+            sku: SKU-1
+            gtin: '00012345678905'
+            level: EACH
+            added_eaches: 2
+            picked_eaches: 5
+            planned_eaches: 6
+            order_ref: order-1
+            line_no: 2
     AnalyticsPackageSealed:
       name: AnalyticsPackageSealed
       title: PackageSealed
@@ -2838,6 +2948,294 @@ components:
               task_type: REPLENISH
               location: WH1-FWD-A02-01-01-A
               detour_m: 12.0
+    AisleAccessProfileDeclared:
+      name: AisleAccessProfileDeclared
+      title: AisleAccessProfileDeclared
+      summary: facility-layout declared, changed or cleared how the levels of an aisle are reached (consumed).
+      description: Published by facility-layout on `warehouse.facility.events` (its AsyncAPI is the source of
+        truth); consumed here into the local aisle access copy (ADR 0073). Kafka key and `subject` = the aisle
+        id. A FULL-STATE replacement - the row of `aisleId` is replaced by exactly what the event carries, and
+        when neither `accessClass` nor `levelAccess` is present the profile was cleared and the row is
+        deleted. A level resolves as `levelAccess[level segment of the location code]`, else `accessClass`,
+        else no requirement; `FLOOR` derives no requirement. `declaredAt` orders the occurrences of one aisle.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wms.facility-layout.aisle.AisleAccessProfileDeclared
+            source:
+              type: string
+              const: /warehouse/facility-layout
+            dataschema:
+              type: string
+              const: urn:warehouse:facility-layout:events:AisleAccessProfileDeclared:v1
+            data:
+              type: object
+              required:
+              - aisleId
+              - siteCode
+              - declaredAt
+              properties:
+                aisleId:
+                  type: string
+                  description: The aisle, `SITE-AREA-ZONE-AISLE` (also the Kafka key and the CloudEvents `subject`).
+                zoneId:
+                  type: string
+                  description: Not used here.
+                siteCode:
+                  type: string
+                  description: The site the aisle belongs to.
+                accessClass:
+                  type: string
+                  description: OPTIONAL. The aisle's default class (FLOOR, STEP, LIFT_LOW, LIFT_HIGH or VNA; a class added later is stored as it comes). Omitted when none.
+                levelAccess:
+                  type: object
+                  maxProperties: 64
+                  propertyNames:
+                    pattern: ^[A-Z0-9]+$
+                  additionalProperties:
+                    type: string
+                  description: OPTIONAL. The class of single levels, keyed by the exact text of the level segment of a location code ("06"). Omitted when no level is named.
+                declaredAt:
+                  type: string
+                  format: date-time
+                  description: When the profile was declared. An occurrence older than the stored one is ignored.
+      examples:
+      - name: aisleAccessProfileDeclared
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+        payload:
+          specversion: "1.0"
+          id: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+          source: /warehouse/facility-layout
+          type: com.warehouse.wms.facility-layout.aisle.AisleAccessProfileDeclared
+          subject: WH1-STOR-AMB-A07
+          time: '2026-12-01T08:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:facility-layout:events:AisleAccessProfileDeclared:v1
+          data:
+            eventName: AisleAccessProfileDeclared
+            occurredAt: '2026-12-01T08:00:00Z'
+            aisleId: WH1-STOR-AMB-A07
+            zoneId: WH1-STOR-AMB
+            siteCode: WH1
+            accessClass: LIFT_LOW
+            levelAccess:
+              '01': FLOOR
+              '06': LIFT_HIGH
+            declaredAt: '2026-12-01T08:00:00Z'
+    LocationSlotRegistered:
+      name: LocationSlotRegistered
+      title: LocationSlotRegistered
+      summary: facility-layout registered a coded slot, optionally with its handling unit (consumed).
+      description: Published by facility-layout on `warehouse.facility.events`; consumed here only for the
+        OPTIONAL `handlingUnit` (ADR 0073). Kafka key and `subject` = the location code. A registration
+        without a handling unit changes nothing here (every slot registered before the field existed, and
+        every slot whose unit is declared later by LocationSlotHandlingUnitDeclared). The instant is
+        `occurredAt`.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wms.facility-layout.locationslot.LocationSlotRegistered
+            source:
+              type: string
+              const: /warehouse/facility-layout
+            dataschema:
+              type: string
+              const: urn:warehouse:facility-layout:events:LocationSlotRegistered:v1
+            data:
+              type: object
+              required:
+              - locationCode
+              - occurredAt
+              properties:
+                locationCode:
+                  type: string
+                  description: The full coded location (also the Kafka key and the CloudEvents `subject`).
+                occurredAt:
+                  type: string
+                  format: date-time
+                  description: When the slot was registered.
+                handlingUnit:
+                  type: string
+                  description: OPTIONAL. The unit of handling the slot accepts (EACH, CASE or PALLET). Omitted when none was recorded.
+      examples:
+      - name: locationSlotRegistered
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+        payload:
+          specversion: "1.0"
+          id: 3f2504e0-4f89-41d3-9a0c-0305e82c3302
+          source: /warehouse/facility-layout
+          type: com.warehouse.wms.facility-layout.locationslot.LocationSlotRegistered
+          subject: WH1-STOR-AMB-A07-03-06-B
+          time: '2026-12-01T08:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:facility-layout:events:LocationSlotRegistered:v1
+          data:
+            eventName: LocationSlotRegistered
+            occurredAt: '2026-12-01T08:00:00Z'
+            locationCode: WH1-STOR-AMB-A07-03-06-B
+            aisleId: WH1-STOR-AMB-A07
+            zoneId: WH1-STOR-AMB
+            locationType: PalletRack
+            role: Storage
+            handlingUnit: PALLET
+    LocationSlotHandlingUnitDeclared:
+      name: LocationSlotHandlingUnitDeclared
+      title: LocationSlotHandlingUnitDeclared
+      summary: facility-layout set or changed the handling unit of a slot (consumed).
+      description: Published by facility-layout on `warehouse.facility.events`; consumed here into the local
+        slot handling-unit copy (ADR 0073). Kafka key and `subject` = the location code. The last declaration
+        wins per location code; `declaredAt` orders them.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wms.facility-layout.locationslot.LocationSlotHandlingUnitDeclared
+            source:
+              type: string
+              const: /warehouse/facility-layout
+            dataschema:
+              type: string
+              const: urn:warehouse:facility-layout:events:LocationSlotHandlingUnitDeclared:v1
+            data:
+              type: object
+              required:
+              - locationCode
+              - handlingUnit
+              - declaredAt
+              properties:
+                locationCode:
+                  type: string
+                  description: The full coded location (also the Kafka key and the CloudEvents `subject`).
+                handlingUnit:
+                  type: string
+                  description: The unit of handling the slot accepts (EACH, CASE or PALLET; a unit added later is stored as it comes).
+                declaredAt:
+                  type: string
+                  format: date-time
+                  description: When the unit was declared.
+      examples:
+      - name: locationSlotHandlingUnitDeclared
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+        payload:
+          specversion: "1.0"
+          id: 3f2504e0-4f89-41d3-9a0c-0305e82c3303
+          source: /warehouse/facility-layout
+          type: com.warehouse.wms.facility-layout.locationslot.LocationSlotHandlingUnitDeclared
+          subject: WH1-STOR-AMB-A07-03-06-B
+          time: '2026-12-01T08:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:facility-layout:events:LocationSlotHandlingUnitDeclared:v1
+          data:
+            eventName: LocationSlotHandlingUnitDeclared
+            occurredAt: '2026-12-01T08:00:00Z'
+            locationCode: WH1-STOR-AMB-A07-03-06-B
+            handlingUnit: PALLET
+            declaredAt: '2026-12-01T08:00:00Z'
+    LocationSlotDecommissioned:
+      name: LocationSlotDecommissioned
+      title: LocationSlotDecommissioned
+      summary: facility-layout permanently retired a coded slot (consumed).
+      description: Published by facility-layout on `warehouse.facility.events`; consumed here to delete the
+        slot's handling-unit row (ADR 0073). Kafka key and `subject` = the location code. Decommissioning is
+        irreversible; the instant is `occurredAt`.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wms.facility-layout.locationslot.LocationSlotDecommissioned
+            source:
+              type: string
+              const: /warehouse/facility-layout
+            dataschema:
+              type: string
+              const: urn:warehouse:facility-layout:events:LocationSlotDecommissioned:v1
+            data:
+              type: object
+              required:
+              - locationCode
+              - occurredAt
+              properties:
+                locationCode:
+                  type: string
+                  description: The full coded location (also the Kafka key and the CloudEvents `subject`).
+                occurredAt:
+                  type: string
+                  format: date-time
+                  description: When the slot was retired.
+      examples:
+      - name: locationSlotDecommissioned
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+        payload:
+          specversion: "1.0"
+          id: 3f2504e0-4f89-41d3-9a0c-0305e82c3304
+          source: /warehouse/facility-layout
+          type: com.warehouse.wms.facility-layout.locationslot.LocationSlotDecommissioned
+          subject: WH1-STOR-AMB-A07-03-06-B
+          time: '2026-12-01T08:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:facility-layout:events:LocationSlotDecommissioned:v1
+          data:
+            eventName: LocationSlotDecommissioned
+            occurredAt: '2026-12-01T08:00:00Z'
+            locationCode: WH1-STOR-AMB-A07-03-06-B
     WorkBatchFormed:
       x-no-consumer-reason: "pending: published only with PICK_BATCH_MODE on (ADR 0063); the contract names labor-performance (batch_size reporting) as the intended consumer, but labor-performance has no handler for it on develop."
       name: WorkBatchFormed
@@ -3313,6 +3711,560 @@ components:
                 version:
                   type: integer
                   format: int64
+    TransportAccepted:
+      name: TransportAccepted
+      title: TransportAccepted
+      summary: material-flow-control accepted a transport request; an order now moves the container (consumed).
+      description: Published by material-flow-control on `warehouse.material-flow-control.events` (its AsyncAPI
+        is the source of truth, pinned in `internal/adapters/inbound/kafka/testdata/`); consumed here
+        by the transport saga (ADR 0067). Kafka key and `subject` = the transport order id. Unknown fields and the optional ones are tolerated; a
+        missing or blank required field dead-letters the message. Dedupe on the CloudEvents `id`.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wes.material-flow-control.transportorder.TransportAccepted
+            source:
+              type: string
+              const: /warehouse/material-flow-control
+            dataschema:
+              type: string
+              const: urn:warehouse:material-flow-control:events:TransportAccepted:v1
+            data:
+              type: object
+              required:
+              - transport_order_id
+              - transport_request_id
+              - container_id
+              - accepted_at
+              properties:
+                transport_order_id:
+                  type: string
+                  description: MFC's transport order id.
+                transport_request_id:
+                  type: string
+                  description: The request id this service sent (`<taskId>-attempt-<n>`); a fact for an id it never issued is skipped.
+                container_id:
+                  type: string
+                  description: Container (tote LPN) the transport moves.
+                accepted_at:
+                  type: string
+                  format: date-time
+                  description: When the order was created.
+      examples:
+      - name: transportAccepted
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+        payload:
+          specversion: "1.0"
+          id: 6a3f2c1e-0000-4000-8000-000000000002
+          source: /warehouse/material-flow-control
+          type: com.warehouse.wes.material-flow-control.transportorder.TransportAccepted
+          subject: to-1
+          time: '2026-11-20T08:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:material-flow-control:events:TransportAccepted:v1
+          data:
+            transport_order_id: to-1
+            transport_request_id: task-1-attempt-1
+            container_id: TOTE-1
+            accepted_at: '2026-11-20T08:00:00Z'
+    TransportRejected:
+      name: TransportRejected
+      title: TransportRejected
+      summary: material-flow-control refused a transport request at once; no order exists (consumed).
+      description: Published by material-flow-control on `warehouse.material-flow-control.events` (its AsyncAPI
+        is the source of truth, pinned in `internal/adapters/inbound/kafka/testdata/`); consumed here
+        by the transport saga (ADR 0067). Kafka key and `subject` = the transport request id. The same id stays rejected; the retry mints a new one (P4-R21). Unknown fields and the optional ones are tolerated; a
+        missing or blank required field dead-letters the message. Dedupe on the CloudEvents `id`.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wes.material-flow-control.transportrequest.TransportRejected
+            source:
+              type: string
+              const: /warehouse/material-flow-control
+            dataschema:
+              type: string
+              const: urn:warehouse:material-flow-control:events:TransportRejected:v1
+            data:
+              type: object
+              required:
+              - transport_request_id
+              - container_id
+              - reason
+              - rejected_at
+              properties:
+                transport_request_id:
+                  type: string
+                  description: The request id this service sent (`<taskId>-attempt-<n>`); a fact for an id it never issued is skipped.
+                container_id:
+                  type: string
+                  description: Container (tote LPN) the transport moves.
+                reason:
+                  type: string
+                  description: Refusal reason, one of UNKNOWN_CONTAINER, CONTAINER_BUSY, DESTINATION_UNREACHABLE or SUBSYSTEM_UNAVAILABLE (an unknown code stalls the task, failing closed).
+                detail:
+                  type: string
+                  description: Optional free text.
+                rejected_at:
+                  type: string
+                  format: date-time
+                  description: When the request was refused.
+      examples:
+      - name: transportRejected
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+        payload:
+          specversion: "1.0"
+          id: 6a3f2c1e-0000-4000-8000-000000000001
+          source: /warehouse/material-flow-control
+          type: com.warehouse.wes.material-flow-control.transportrequest.TransportRejected
+          subject: task-1-attempt-1
+          time: '2026-11-20T08:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:material-flow-control:events:TransportRejected:v1
+          data:
+            transport_request_id: task-1-attempt-1
+            container_id: TOTE-1
+            reason: CONTAINER_BUSY
+            rejected_at: '2026-11-20T08:00:00Z'
+    ContainerArrivedAtStation:
+      name: ContainerArrivedAtStation
+      title: ContainerArrivedAtStation
+      summary: The container was admitted to its goods-to-person station; the task becomes claimable (consumed).
+      description: Published by material-flow-control on `warehouse.material-flow-control.events` (its AsyncAPI
+        is the source of truth, pinned in `internal/adapters/inbound/kafka/testdata/`); consumed here
+        by the transport saga (ADR 0067). Kafka key and `subject` = the transport order id. Unknown fields and the optional ones are tolerated; a
+        missing or blank required field dead-letters the message. Dedupe on the CloudEvents `id`.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wes.material-flow-control.transportorder.ContainerArrivedAtStation
+            source:
+              type: string
+              const: /warehouse/material-flow-control
+            dataschema:
+              type: string
+              const: urn:warehouse:material-flow-control:events:ContainerArrivedAtStation:v1
+            data:
+              type: object
+              required:
+              - transport_order_id
+              - transport_request_id
+              - container_id
+              - station_id
+              - queue_position
+              - arrived_at
+              properties:
+                transport_order_id:
+                  type: string
+                  description: MFC's transport order id.
+                transport_request_id:
+                  type: string
+                  description: The request id this service sent (`<taskId>-attempt-<n>`); a fact for an id it never issued is skipped.
+                container_id:
+                  type: string
+                  description: Container (tote LPN) the transport moves.
+                station_id:
+                  type: string
+                  description: Station the container arrived at.
+                queue_position:
+                  type: integer
+                  description: 1-based position among the station occupants; must be >= 1.
+                arrived_at:
+                  type: string
+                  format: date-time
+                  description: When the container was admitted.
+      examples:
+      - name: containerArrivedAtStation
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+        payload:
+          specversion: "1.0"
+          id: 6a3f2c1e-0000-4000-8000-000000000003
+          source: /warehouse/material-flow-control
+          type: com.warehouse.wes.material-flow-control.transportorder.ContainerArrivedAtStation
+          subject: to-1
+          time: '2026-11-20T08:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:material-flow-control:events:ContainerArrivedAtStation:v1
+          data:
+            transport_order_id: to-1
+            transport_request_id: task-1-attempt-1
+            container_id: TOTE-1
+            station_id: ST1
+            queue_position: 2
+            arrived_at: '2026-11-20T08:00:00Z'
+    TransportCompleted:
+      name: TransportCompleted
+      title: TransportCompleted
+      summary: The container reached its destination; the transport order ended successfully (consumed).
+      description: Published by material-flow-control on `warehouse.material-flow-control.events` (its AsyncAPI
+        is the source of truth, pinned in `internal/adapters/inbound/kafka/testdata/`); consumed here
+        by the transport saga (ADR 0067). Kafka key and `subject` = the transport order id. Unknown fields and the optional ones are tolerated; a
+        missing or blank required field dead-letters the message. Dedupe on the CloudEvents `id`.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wes.material-flow-control.transportorder.TransportCompleted
+            source:
+              type: string
+              const: /warehouse/material-flow-control
+            dataschema:
+              type: string
+              const: urn:warehouse:material-flow-control:events:TransportCompleted:v1
+            data:
+              type: object
+              required:
+              - transport_order_id
+              - transport_request_id
+              - container_id
+              - completed_at
+              properties:
+                transport_order_id:
+                  type: string
+                  description: MFC's transport order id.
+                transport_request_id:
+                  type: string
+                  description: The request id this service sent (`<taskId>-attempt-<n>`); a fact for an id it never issued is skipped.
+                container_id:
+                  type: string
+                  description: Container (tote LPN) the transport moves.
+                completed_at:
+                  type: string
+                  format: date-time
+                  description: When the order ended.
+      examples:
+      - name: transportCompleted
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+        payload:
+          specversion: "1.0"
+          id: 6a3f2c1e-0000-4000-8000-000000000004
+          source: /warehouse/material-flow-control
+          type: com.warehouse.wes.material-flow-control.transportorder.TransportCompleted
+          subject: to-1
+          time: '2026-11-20T08:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:material-flow-control:events:TransportCompleted:v1
+          data:
+            transport_order_id: to-1
+            transport_request_id: task-1-attempt-1
+            container_id: TOTE-1
+            completed_at: '2026-11-20T08:00:00Z'
+    TransportFailed:
+      name: TransportFailed
+      title: TransportFailed
+      summary: The transport order ended without reaching the destination, with a reason (consumed).
+      description: Published by material-flow-control on `warehouse.material-flow-control.events` (its AsyncAPI
+        is the source of truth, pinned in `internal/adapters/inbound/kafka/testdata/`); consumed here
+        by the transport saga (ADR 0067). Kafka key and `subject` = the transport order id. Unknown fields and the optional ones are tolerated; a
+        missing or blank required field dead-letters the message. Dedupe on the CloudEvents `id`.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wes.material-flow-control.transportorder.TransportFailed
+            source:
+              type: string
+              const: /warehouse/material-flow-control
+            dataschema:
+              type: string
+              const: urn:warehouse:material-flow-control:events:TransportFailed:v1
+            data:
+              type: object
+              required:
+              - transport_order_id
+              - transport_request_id
+              - container_id
+              - reason
+              - failed_at
+              properties:
+                transport_order_id:
+                  type: string
+                  description: MFC's transport order id.
+                transport_request_id:
+                  type: string
+                  description: The request id this service sent (`<taskId>-attempt-<n>`); a fact for an id it never issued is skipped.
+                container_id:
+                  type: string
+                  description: Container (tote LPN) the transport moves.
+                reason:
+                  type: string
+                  description: Failure reason code; it drives retry-with-a-new-id versus stall.
+                detail:
+                  type: string
+                  description: Optional free text.
+                failed_at:
+                  type: string
+                  format: date-time
+                  description: When the order failed.
+      examples:
+      - name: transportFailed
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+        payload:
+          specversion: "1.0"
+          id: 6a3f2c1e-0000-4000-8000-000000000005
+          source: /warehouse/material-flow-control
+          type: com.warehouse.wes.material-flow-control.transportorder.TransportFailed
+          subject: to-1
+          time: '2026-11-20T08:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:material-flow-control:events:TransportFailed:v1
+          data:
+            transport_order_id: to-1
+            transport_request_id: task-1-attempt-1
+            container_id: TOTE-1
+            reason: SUBSYSTEM_UNAVAILABLE
+            failed_at: '2026-11-20T08:00:00Z'
+    TaskTransportExhausted:
+      x-no-consumer-reason: "pending: exception-management does not consume this type yet (plan 05b follow-up W0.5c); until then it reaches this service's analytics projector only."
+      name: TaskTransportExhausted
+      title: TaskTransportExhausted
+      summary: A task's container transport is exhausted and needs an operator.
+      description: "Raised in the same transaction as the stall, through the transactional outbox (ADR-0020): the last attempt of a task's transport failed (a retryable refusal after `TRANSPORT_MAX_ATTEMPTS`), a refusal no retry can fix arrived (DESTINATION_UNREACHABLE, a 400, a 409, a 410), or a command row the dispatcher could not send was quarantined (`DISPATCH_FAILED`). Published once per stall on `warehouse.fulfillment.events` and `warehouse.fulfillment.analytics`, keyed by task id, only with `MATERIAL_FLOW_CONTROL_MODE=http`. The task stays unclaimable in AwaitingContainer; recovery is an operator decision (ADR 0067)."
+      contentType: application/cloudevents+json
+      tags:
+      - name: task
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wes.fulfillment-execution.task.TaskTransportExhausted
+            source:
+              type: string
+              const: /warehouse/fulfillment-execution
+            dataschema:
+              type: string
+              const: urn:warehouse:fulfillment-execution:events:TaskTransportExhausted:v1
+            data:
+              type: object
+              required:
+              - task_id
+              - order_ref
+              - container_id
+              - attempts
+              - last_transport_request_id
+              - reason
+              - detail
+              - exhausted_at
+              properties:
+                task_id:
+                  type: string
+                  description: The stalled task (also the Kafka key and CloudEvents subject).
+                order_ref:
+                  type: string
+                  description: The task's order reference; empty when the task row could not be read.
+                container_id:
+                  type: string
+                  description: Container (tote LPN) the transport was moving.
+                attempts:
+                  type: integer
+                  description: Attempts used on the current leg.
+                last_transport_request_id:
+                  type: string
+                  description: The last request id sent, `<taskId>-attempt-<n>`.
+                reason:
+                  type: string
+                  description: Canonical upper-case reason (the refusal or failure code, or DISPATCH_FAILED).
+                detail:
+                  type: string
+                  description: Sanitised free text.
+                exhausted_at:
+                  type: string
+                  format: date-time
+      examples:
+      - name: taskTransportExhausted
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+          traceparent: 00-8812c36621d214139a08949823716b93-14ddf02dbd8913ba-01
+        payload:
+          specversion: "1.0"
+          id: 6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a5c
+          source: /warehouse/fulfillment-execution
+          type: com.warehouse.wes.fulfillment-execution.task.TaskTransportExhausted
+          subject: t1
+          time: '2026-11-20T08:10:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:fulfillment-execution:events:TaskTransportExhausted:v1
+          data:
+            task_id: t1
+            order_ref: order-42
+            container_id: TOTE-1
+            attempts: 3
+            last_transport_request_id: t1-attempt-3
+            reason: DESTINATION_UNREACHABLE
+            detail: not retryable
+            exhausted_at: '2026-11-20T08:10:00Z'
+    AnalyticsTaskTransportExhausted:
+      name: AnalyticsTaskTransportExhausted
+      title: TaskTransportExhausted
+      summary: A task's container transport is exhausted and needs an operator.
+      description: "A task's transport saga stalled: attempts spent, or a refusal no retry can fix (ADR 0067). Published on the internal `warehouse.fulfillment.analytics` topic (the same event as on the integration topic, same CloudEvents `type`) and consumed only by this service's own analytics projector."
+      contentType: application/cloudevents+json
+      tags:
+      - name: task
+      - name: analytics
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wes.fulfillment-execution.task.TaskTransportExhausted
+            source:
+              type: string
+              const: /warehouse/fulfillment-execution
+            dataschema:
+              type: string
+              const: urn:warehouse:fulfillment-execution:analytics:TaskTransportExhausted:v1
+            data:
+              type: object
+              required:
+              - task_id
+              - order_ref
+              - container_id
+              - attempts
+              - last_transport_request_id
+              - reason
+              - detail
+              - exhausted_at
+              properties:
+                task_id:
+                  type: string
+                  description: The stalled task (also the Kafka key and CloudEvents subject).
+                order_ref:
+                  type: string
+                  description: The task's order reference; empty when the task row could not be read.
+                container_id:
+                  type: string
+                  description: Container (tote LPN) the transport was moving.
+                attempts:
+                  type: integer
+                  description: Attempts used on the current leg.
+                last_transport_request_id:
+                  type: string
+                  description: The last request id sent, `<taskId>-attempt-<n>`.
+                reason:
+                  type: string
+                  description: Canonical upper-case reason (the refusal or failure code, or DISPATCH_FAILED).
+                detail:
+                  type: string
+                  description: Sanitised free text.
+                exhausted_at:
+                  type: string
+                  format: date-time
+      examples:
+      - name: analyticsTaskTransportExhausted
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+          traceparent: 00-8812c36621d214139a08949823716b93-14ddf02dbd8913ba-01
+        payload:
+          specversion: "1.0"
+          id: 6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a5c
+          source: /warehouse/fulfillment-execution
+          type: com.warehouse.wes.fulfillment-execution.task.TaskTransportExhausted
+          subject: t1
+          time: '2026-11-20T08:10:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:fulfillment-execution:analytics:TaskTransportExhausted:v1
+          data:
+            task_id: t1
+            order_ref: order-42
+            container_id: TOTE-1
+            attempts: 3
+            last_transport_request_id: t1-attempt-3
+            reason: DESTINATION_UNREACHABLE
+            detail: not retryable
+            exhausted_at: '2026-11-20T08:10:00Z'
   schemas:
     TransferFactData:
       type: object

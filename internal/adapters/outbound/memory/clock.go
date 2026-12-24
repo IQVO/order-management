@@ -2,11 +2,6 @@ package memory
 
 import "time"
 
-// SystemClock implements ports.Clock using wall-clock time.
-type SystemClock struct{}
-
-func (SystemClock) Now() time.Time { return time.Now() }
-
 // FixedClock implements ports.Clock with a fixed, settable time, so
 // promise-date and event-timestamp assertions are exact rather than
 // tolerance-based.

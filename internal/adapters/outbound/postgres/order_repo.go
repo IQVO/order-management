@@ -107,12 +107,13 @@ func (r *OrderRepo) Save(ctx context.Context, o *order.Order) error {
 
 	for _, l := range o.Lines() {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO order_lines (order_id, line_no, sku, quantity, path_id, gift_wrap, line_status, reservation_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			INSERT INTO order_lines (order_id, line_no, sku, quantity, path_id, gift_wrap, line_status, reservation_id, allocations)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			ON CONFLICT (order_id, line_no) DO UPDATE
 			  SET line_status = EXCLUDED.line_status,
-			      reservation_id = EXCLUDED.reservation_id
-		`, o.ID().String(), l.LineNo(), l.SKU().String(), l.Quantity(), l.PathID().String(), l.GiftWrap(), string(l.Status()), l.ReservationID()); err != nil {
+			      reservation_id = EXCLUDED.reservation_id,
+			      allocations = EXCLUDED.allocations
+		`, o.ID().String(), l.LineNo(), l.SKU().String(), l.Quantity(), l.PathID().String(), l.GiftWrap(), string(l.Status()), l.ReservationID(), allocationsColumn(l)); err != nil {
 			return err
 		}
 	}
@@ -298,7 +299,7 @@ func fetchOrderHeader(ctx context.Context, q querier, id shared.OrderId) (*order
 // rehydrating each into a domain OrderLine.
 func fetchOrderLines(ctx context.Context, q querier, id shared.OrderId) ([]*order.OrderLine, error) {
 	rows, err := q.Query(ctx, `
-		SELECT line_no, sku, quantity, path_id, gift_wrap, line_status, reservation_id
+		SELECT line_no, sku, quantity, path_id, gift_wrap, line_status, reservation_id, allocations
 		FROM order_lines WHERE order_id = $1 ORDER BY line_no
 	`, id.String())
 	if err != nil {
@@ -316,14 +317,21 @@ func fetchOrderLines(ctx context.Context, q querier, id shared.OrderId) ([]*orde
 			giftWrap      bool
 			lineStatus    string
 			reservationID *string
+			allocations   []byte
 		)
-		if err := rows.Scan(&lineNo, &sku, &quantity, &pathID, &giftWrap, &lineStatus, &reservationID); err != nil {
+		if err := rows.Scan(&lineNo, &sku, &quantity, &pathID, &giftWrap, &lineStatus, &reservationID, &allocations); err != nil {
 			return nil, err
 		}
-		lines = append(lines, order.RehydrateOrderLine(
+		restored, err := decodeAllocations(allocations)
+		if err != nil {
+			return nil, err
+		}
+		line := order.RehydrateOrderLine(
 			lineNo, shared.SKU(sku), quantity, shared.PathId(pathID), giftWrap,
 			order.LineStatus(lineStatus), reservationID,
-		))
+		)
+		line.RestoreAllocations(restored)
+		lines = append(lines, line)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

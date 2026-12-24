@@ -1,0 +1,193 @@
+{
+  "apiVersion": "warehouse/mcp-primitives/v1",
+  "server": "com.warehouse.wes/order-management",
+  "tools": [
+    {
+      "_meta": {
+        "com.warehouse/authority": "L1"
+      },
+      "annotations": {
+        "idempotentHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Return one order's current state by id: status, allow-partial-shipment flag, promise date, and every line's SKU/quantity/process-path/gift-wrap/status/reservation-id. Use it to answer 'what is the state of this order' questions -- allocation, backorder, release, or cancellation progress.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "description": "the id of the order to look up"
+          }
+        },
+        "required": [
+          "orderId"
+        ],
+        "additionalProperties": false
+      },
+      "name": "get_order",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "allowPartialShipment": {
+            "type": "boolean"
+          },
+          "promiseDate": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lines": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "lineNo": {
+                  "type": "integer"
+                },
+                "sku": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer"
+                },
+                "pathId": {
+                  "type": "string"
+                },
+                "giftWrap": {
+                  "type": "boolean"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "reservationId": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                }
+              },
+              "required": [
+                "lineNo",
+                "sku",
+                "quantity",
+                "pathId",
+                "giftWrap",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "allowPartialShipment",
+          "lines"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "_meta": {
+        "com.warehouse/authority": "L1"
+      },
+      "annotations": {
+        "idempotentHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Return promise-health KPIs for a time window (and optional process-path filter) from the Order Funnel & Allocation Health data product: promise basis distribution (how many promises were a real capability-derived CPT window, the LeadTimePolicy fallback, or dictated by an external network deadline), re-promise rate (orders whose promise moved after a missed CPT or SLAM pass -- fleet-wide, not path-scoped), split-shipment rate (orders whose lines were promised to more than one cutoff), and the mean promise-to-cutoff gap in seconds (how far in advance of the departure the promise was made). Does NOT include on-time-to-CPT -- that KPI is measured in fulfillment-execution's own analytics, where the evidence (cpt vs manifested_at) actually lives.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "inclusive start of the time window, RFC3339"
+          },
+          "to": {
+            "type": "string",
+            "description": "exclusive end of the time window, RFC3339"
+          },
+          "pathId": {
+            "type": "string",
+            "description": "optional exact-match process path filter"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "additionalProperties": false
+      },
+      "name": "get_promise_health",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "promiseBasisCapability": {
+            "type": "integer"
+          },
+          "promiseBasisLeadTime": {
+            "type": "integer"
+          },
+          "promiseBasisNetwork": {
+            "type": "integer"
+          },
+          "ordersAllocatedTotal": {
+            "type": "integer"
+          },
+          "ordersSplitShipment": {
+            "type": "integer"
+          },
+          "splitShipmentRate": {
+            "type": "number"
+          },
+          "ordersRepromised": {
+            "type": "integer"
+          },
+          "repromiseRate": {
+            "type": "number"
+          },
+          "promiseToCutoffGapSeconds": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "promiseBasisCapability",
+          "promiseBasisLeadTime",
+          "promiseBasisNetwork",
+          "ordersAllocatedTotal",
+          "ordersSplitShipment",
+          "splitShipmentRate",
+          "ordersRepromised",
+          "repromiseRate",
+          "promiseToCutoffGapSeconds"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "resources": [],
+  "resourceTemplates": [
+    {
+      "description": "Current state of one customer order by id: status, allow-partial-shipment flag, promise date and every line's SKU/quantity/process-path/gift-wrap/status/reservation-id -- the system-of-record view this context owns.",
+      "mimeType": "application/json",
+      "name": "order",
+      "uriTemplate": "warehouse://order-management/orders/{orderId}"
+    }
+  ],
+  "prompts": [
+    {
+      "description": "Standard operating procedure for investigating one order: read its state, interpret line statuses, check promise health when a promise slipped, and know when to escalate to a human.",
+      "name": "investigate_order"
+    }
+  ]
+}
