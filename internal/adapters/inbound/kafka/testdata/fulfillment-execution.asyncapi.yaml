@@ -178,6 +178,31 @@ channels:
       - name: consumed
       message:
         $ref: '#/components/messages/InterleavingHintIssued'
+  warehouse.facility.events:
+    description: facility-layout's integration topic (key and `subject` = the aggregate the event is about,
+      that is the aisle id or the location code). facility-layout publishes its whole Published Language here; this
+      service applies four types into its local layout copy (ADR 0073), under the consumer group from
+      `FACILITY_LAYOUT_CONSUMER_GROUP`, only while `EQUIPMENT_REQUIREMENTS` is `shadow` or `on` (default
+      `off`, no consumer starts). Every other type on the topic is ignored and committed past.
+    publish:
+      operationId: receiveFacilityLayoutEvents
+      summary: Receive the aisle access profile and the slot handling unit from facility-layout (ADR 0073).
+      description: AisleAccessProfileDeclared replaces the access profile of an aisle (a default class and a
+        class per level) and, when it carries neither field, deletes it. LocationSlotHandlingUnitDeclared and
+        LocationSlotRegistered (when it carries the optional `handlingUnit`) set the handling unit of a slot;
+        LocationSlotDecommissioned deletes it. The CloudEvents `id` claim (`processed_events`) and the write
+        commit in ONE transaction; the offset is committed afterwards (at-least-once). An occurrence older than
+        the one already stored for its aisle or slot is ignored, never an error. A message that is not a valid
+        CloudEvent, or whose payload breaks the contract, is logged at WARN and skipped. The copy is read when a
+        task is created to derive the equipment the task needs (ADR 0072); nothing here calls facility-layout.
+      tags:
+      - name: consumed
+      message:
+        oneOf:
+        - $ref: '#/components/messages/AisleAccessProfileDeclared'
+        - $ref: '#/components/messages/LocationSlotRegistered'
+        - $ref: '#/components/messages/LocationSlotHandlingUnitDeclared'
+        - $ref: '#/components/messages/LocationSlotDecommissioned'
   warehouse.material-flow-control.events:
     description: material-flow-control's integration topic (key and `subject` = the transport order id,
       or the transport request id for TransportRejected). This service consumes exactly five of its types
@@ -2923,6 +2948,294 @@ components:
               task_type: REPLENISH
               location: WH1-FWD-A02-01-01-A
               detour_m: 12.0
+    AisleAccessProfileDeclared:
+      name: AisleAccessProfileDeclared
+      title: AisleAccessProfileDeclared
+      summary: facility-layout declared, changed or cleared how the levels of an aisle are reached (consumed).
+      description: Published by facility-layout on `warehouse.facility.events` (its AsyncAPI is the source of
+        truth); consumed here into the local aisle access copy (ADR 0073). Kafka key and `subject` = the aisle
+        id. A FULL-STATE replacement - the row of `aisleId` is replaced by exactly what the event carries, and
+        when neither `accessClass` nor `levelAccess` is present the profile was cleared and the row is
+        deleted. A level resolves as `levelAccess[level segment of the location code]`, else `accessClass`,
+        else no requirement; `FLOOR` derives no requirement. `declaredAt` orders the occurrences of one aisle.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wms.facility-layout.aisle.AisleAccessProfileDeclared
+            source:
+              type: string
+              const: /warehouse/facility-layout
+            dataschema:
+              type: string
+              const: urn:warehouse:facility-layout:events:AisleAccessProfileDeclared:v1
+            data:
+              type: object
+              required:
+              - aisleId
+              - siteCode
+              - declaredAt
+              properties:
+                aisleId:
+                  type: string
+                  description: The aisle, `SITE-AREA-ZONE-AISLE` (also the Kafka key and the CloudEvents `subject`).
+                zoneId:
+                  type: string
+                  description: Not used here.
+                siteCode:
+                  type: string
+                  description: The site the aisle belongs to.
+                accessClass:
+                  type: string
+                  description: OPTIONAL. The aisle's default class (FLOOR, STEP, LIFT_LOW, LIFT_HIGH or VNA; a class added later is stored as it comes). Omitted when none.
+                levelAccess:
+                  type: object
+                  maxProperties: 64
+                  propertyNames:
+                    pattern: ^[A-Z0-9]+$
+                  additionalProperties:
+                    type: string
+                  description: OPTIONAL. The class of single levels, keyed by the exact text of the level segment of a location code ("06"). Omitted when no level is named.
+                declaredAt:
+                  type: string
+                  format: date-time
+                  description: When the profile was declared. An occurrence older than the stored one is ignored.
+      examples:
+      - name: aisleAccessProfileDeclared
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+        payload:
+          specversion: "1.0"
+          id: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+          source: /warehouse/facility-layout
+          type: com.warehouse.wms.facility-layout.aisle.AisleAccessProfileDeclared
+          subject: WH1-STOR-AMB-A07
+          time: '2026-12-01T08:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:facility-layout:events:AisleAccessProfileDeclared:v1
+          data:
+            eventName: AisleAccessProfileDeclared
+            occurredAt: '2026-12-01T08:00:00Z'
+            aisleId: WH1-STOR-AMB-A07
+            zoneId: WH1-STOR-AMB
+            siteCode: WH1
+            accessClass: LIFT_LOW
+            levelAccess:
+              '01': FLOOR
+              '06': LIFT_HIGH
+            declaredAt: '2026-12-01T08:00:00Z'
+    LocationSlotRegistered:
+      name: LocationSlotRegistered
+      title: LocationSlotRegistered
+      summary: facility-layout registered a coded slot, optionally with its handling unit (consumed).
+      description: Published by facility-layout on `warehouse.facility.events`; consumed here only for the
+        OPTIONAL `handlingUnit` (ADR 0073). Kafka key and `subject` = the location code. A registration
+        without a handling unit changes nothing here (every slot registered before the field existed, and
+        every slot whose unit is declared later by LocationSlotHandlingUnitDeclared). The instant is
+        `occurredAt`.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wms.facility-layout.locationslot.LocationSlotRegistered
+            source:
+              type: string
+              const: /warehouse/facility-layout
+            dataschema:
+              type: string
+              const: urn:warehouse:facility-layout:events:LocationSlotRegistered:v1
+            data:
+              type: object
+              required:
+              - locationCode
+              - occurredAt
+              properties:
+                locationCode:
+                  type: string
+                  description: The full coded location (also the Kafka key and the CloudEvents `subject`).
+                occurredAt:
+                  type: string
+                  format: date-time
+                  description: When the slot was registered.
+                handlingUnit:
+                  type: string
+                  description: OPTIONAL. The unit of handling the slot accepts (EACH, CASE or PALLET). Omitted when none was recorded.
+      examples:
+      - name: locationSlotRegistered
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+        payload:
+          specversion: "1.0"
+          id: 3f2504e0-4f89-41d3-9a0c-0305e82c3302
+          source: /warehouse/facility-layout
+          type: com.warehouse.wms.facility-layout.locationslot.LocationSlotRegistered
+          subject: WH1-STOR-AMB-A07-03-06-B
+          time: '2026-12-01T08:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:facility-layout:events:LocationSlotRegistered:v1
+          data:
+            eventName: LocationSlotRegistered
+            occurredAt: '2026-12-01T08:00:00Z'
+            locationCode: WH1-STOR-AMB-A07-03-06-B
+            aisleId: WH1-STOR-AMB-A07
+            zoneId: WH1-STOR-AMB
+            locationType: PalletRack
+            role: Storage
+            handlingUnit: PALLET
+    LocationSlotHandlingUnitDeclared:
+      name: LocationSlotHandlingUnitDeclared
+      title: LocationSlotHandlingUnitDeclared
+      summary: facility-layout set or changed the handling unit of a slot (consumed).
+      description: Published by facility-layout on `warehouse.facility.events`; consumed here into the local
+        slot handling-unit copy (ADR 0073). Kafka key and `subject` = the location code. The last declaration
+        wins per location code; `declaredAt` orders them.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wms.facility-layout.locationslot.LocationSlotHandlingUnitDeclared
+            source:
+              type: string
+              const: /warehouse/facility-layout
+            dataschema:
+              type: string
+              const: urn:warehouse:facility-layout:events:LocationSlotHandlingUnitDeclared:v1
+            data:
+              type: object
+              required:
+              - locationCode
+              - handlingUnit
+              - declaredAt
+              properties:
+                locationCode:
+                  type: string
+                  description: The full coded location (also the Kafka key and the CloudEvents `subject`).
+                handlingUnit:
+                  type: string
+                  description: The unit of handling the slot accepts (EACH, CASE or PALLET; a unit added later is stored as it comes).
+                declaredAt:
+                  type: string
+                  format: date-time
+                  description: When the unit was declared.
+      examples:
+      - name: locationSlotHandlingUnitDeclared
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+        payload:
+          specversion: "1.0"
+          id: 3f2504e0-4f89-41d3-9a0c-0305e82c3303
+          source: /warehouse/facility-layout
+          type: com.warehouse.wms.facility-layout.locationslot.LocationSlotHandlingUnitDeclared
+          subject: WH1-STOR-AMB-A07-03-06-B
+          time: '2026-12-01T08:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:facility-layout:events:LocationSlotHandlingUnitDeclared:v1
+          data:
+            eventName: LocationSlotHandlingUnitDeclared
+            occurredAt: '2026-12-01T08:00:00Z'
+            locationCode: WH1-STOR-AMB-A07-03-06-B
+            handlingUnit: PALLET
+            declaredAt: '2026-12-01T08:00:00Z'
+    LocationSlotDecommissioned:
+      name: LocationSlotDecommissioned
+      title: LocationSlotDecommissioned
+      summary: facility-layout permanently retired a coded slot (consumed).
+      description: Published by facility-layout on `warehouse.facility.events`; consumed here to delete the
+        slot's handling-unit row (ADR 0073). Kafka key and `subject` = the location code. Decommissioning is
+        irreversible; the instant is `occurredAt`.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wms.facility-layout.locationslot.LocationSlotDecommissioned
+            source:
+              type: string
+              const: /warehouse/facility-layout
+            dataschema:
+              type: string
+              const: urn:warehouse:facility-layout:events:LocationSlotDecommissioned:v1
+            data:
+              type: object
+              required:
+              - locationCode
+              - occurredAt
+              properties:
+                locationCode:
+                  type: string
+                  description: The full coded location (also the Kafka key and the CloudEvents `subject`).
+                occurredAt:
+                  type: string
+                  format: date-time
+                  description: When the slot was retired.
+      examples:
+      - name: locationSlotDecommissioned
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+        payload:
+          specversion: "1.0"
+          id: 3f2504e0-4f89-41d3-9a0c-0305e82c3304
+          source: /warehouse/facility-layout
+          type: com.warehouse.wms.facility-layout.locationslot.LocationSlotDecommissioned
+          subject: WH1-STOR-AMB-A07-03-06-B
+          time: '2026-12-01T08:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:facility-layout:events:LocationSlotDecommissioned:v1
+          data:
+            eventName: LocationSlotDecommissioned
+            occurredAt: '2026-12-01T08:00:00Z'
+            locationCode: WH1-STOR-AMB-A07-03-06-B
     WorkBatchFormed:
       x-no-consumer-reason: "pending: published only with PICK_BATCH_MODE on (ADR 0063); the contract names labor-performance (batch_size reporting) as the intended consumer, but labor-performance has no handler for it on develop."
       name: WorkBatchFormed
