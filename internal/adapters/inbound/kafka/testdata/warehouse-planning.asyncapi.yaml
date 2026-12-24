@@ -104,6 +104,21 @@ info:
     an unusable payload (an unknown `process_type`, no stages, a bad status or
     version) is dead-lettered to `warehouse.process-path-management.events.dlq`.
 
+    **Consumed (ADR 0029).** workforce-scheduling's `ShiftScheduled` and `ShiftCancelled`
+    (topic `warehouse.workforce-scheduling.events`, its INTEGRATION topic; group
+    `SCHEDULED_SHIFT_CONSUMER_GROUP`) keep a local copy of the dated shift calendar, one row
+    per `scheduled_shift_id`. The consumer obligations of the producer's contract are all
+    applied: (1) the CloudEvents `id` is deduplicated; (2) an event is applied only when its
+    `version` is HIGHER than the stored one, never by receive order, so a reschedule (a
+    `ShiftScheduled` with a higher version) replaces the window and a late or re-armed older
+    event changes nothing; (3) a `ShiftCancelled` that arrives before any `ShiftScheduled` is
+    stored as a tombstone at its version, and a `ShiftScheduled` of a lower or equal version is
+    refused. A labour plan that names a `scheduled_shift_id` fills an omitted `shift_start` and
+    `hours` from the copy (REST, ADR 0029), and the labor capacity consumer prefers the shift's
+    window to the event time for a plan that names one. Every other type on that topic (the
+    associate `Qualification*` events) is ignored, the producer's analytics topic is never read,
+    and an unusable payload is dead-lettered to `warehouse.workforce-scheduling.events.dlq`.
+
     **Analytics stream (ADR 0005).** The same four events are ALSO written to
     `warehouse.warehouse-planning.analytics` in the SAME outbox transaction
     (two outbox rows per event, one per topic), as CloudEvents 1.0 with the
@@ -485,6 +500,38 @@ channels:
           - $ref: "#/components/messages/ProcessFlowDefined"
           - $ref: "#/components/messages/ProcessFlowRevised"
           - $ref: "#/components/messages/ProcessFlowRetired"
+
+  warehouse.workforce-scheduling.events:
+    description: |
+      workforce-scheduling's integration topic (`WorkforceSchedulingTopic`; the shift events are keyed
+      by `scheduled_shift_id`, its ADR 0009). This service consumes it with a STABLE consumer group
+      read from env `SCHEDULED_SHIFT_CONSUMER_GROUP` (REQUIRED, no default in the binary; ADR 0016/0029).
+      Only the full types `com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled` and
+      `...shift.ShiftCancelled` are acted on; every other `type` (`QualificationGranted`,
+      `QualificationRevoked`, and any later or `.v2` type) is acknowledged and ignored. A message that
+      is not CloudEvents 1.0, or a shift without `scheduled_shift_id`, `site`, `shift_code` or event
+      `time`, a `shift_date` that is not YYYY-MM-DD, a `version` below 1, a `starts_at` or `ends_at`
+      that is not RFC 3339 (a ShiftScheduled), or a window that does not end after it starts, is
+      published to `warehouse.workforce-scheduling.events.dlq` (raw bytes plus `x-dlq-*` headers) and
+      never applied. The topic must exist before the first sync: a group consumer started before its
+      topic exists is never assigned its partitions.
+    publish:
+      operationId: consumeShiftEvents
+      summary: Consume workforce-scheduling's ShiftScheduled / ShiftCancelled.
+      description: |
+        Consumed by this service into a LOCAL copy of the scheduled shifts (`scheduled_shifts`, one
+        row per `scheduled_shift_id`; additive). Each ShiftScheduled is the full current state of the
+        shift at its `version`; it replaces the stored row ONLY when that version is HIGHER (equal or
+        lower is acknowledged and changes nothing). A ShiftCancelled replaces a lower version and holds
+        no window; one that arrives first is stored as a tombstone, which refuses every ShiftScheduled
+        of a lower or equal version. The idempotency claim on the CloudEvents `id` and the write commit
+        in ONE transaction. See docs/adr/0029-the-scheduled-shift-owns-the-shift-window.md.
+      tags:
+        - name: consumed
+      message:
+        oneOf:
+          - $ref: "#/components/messages/ShiftScheduled"
+          - $ref: "#/components/messages/ShiftCancelled"
 
 components:
   messages:
@@ -1011,6 +1058,9 @@ components:
         (`heads_source` `request`) or derived from the stored workload forecast as
         `ceil(units due in [shift_start, shift_start + hours) / (rate_units_per_hour x hours))`
         (`heads_source` `forecast`). `shift_start` is OMITTED (not null) when the plan has none.
+        `scheduled_shift_id` (additive to v1, ADR 0029) names the workforce-scheduling shift the plan
+        is for, next to the legacy `shift_id`; it is OMITTED (never null, never empty) when the plan
+        names none, so a consumer that does not know it reads exactly what it always read.
         workforce-management keeps a copy (its ADR 0043) and applies a message only when its
         `version` is greater than the stored one. `type` =
         `com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted`; `subject` and
@@ -1065,6 +1115,29 @@ components:
               installed_stations: 16
               heads_source: "request"
               version: 1
+        - name: namesAScheduledShift
+          summary: The plan of example 1 naming a scheduled shift (scheduled_shift_id present, next to the legacy shift_id).
+          payload:
+            specversion: "1.0"
+            id: "6f1c2b7e-4c3a-4a1d-9f0b-6c2b8a7d1e33"
+            source: "/warehouse/warehouse-planning"
+            type: "com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted"
+            subject: "SIM1/SHIFT-AM/PICK"
+            time: "2026-10-04T21:45:10Z"
+            datacontenttype: "application/json"
+            dataschema: "urn:warehouse:warehouse-planning:events:LabourPlanCommitted:v1"
+            data:
+              site_id: "SIM1"
+              shift_id: "SHIFT-AM"
+              path_id: "PICK"
+              planned_heads: 15
+              rate_units_per_hour: 112.5
+              hours: 7.5
+              installed_stations: 16
+              shift_start: "2026-10-05T08:00:00Z"
+              heads_source: "forecast"
+              scheduled_shift_id: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"
+              version: 3
 
     LabourPlanDriftDetected:
       x-no-consumer-reason: "pending: new requirement fact (ADR 0023 decision 3); surfaced to planners, no consumer yet"
@@ -1176,6 +1249,29 @@ components:
               installed_stations: 16
               shift_start: "2026-10-05T08:00:00Z"
               heads_source: "forecast"
+              version: 3
+        - name: namesAScheduledShift
+          summary: Same example as the integration message, analytics dataschema.
+          payload:
+            specversion: "1.0"
+            id: "6f1c2b7e-4c3a-4a1d-9f0b-6c2b8a7d1e33"
+            source: "/warehouse/warehouse-planning"
+            type: "com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted"
+            subject: "SIM1/SHIFT-AM/PICK"
+            time: "2026-10-04T21:45:10Z"
+            datacontenttype: "application/json"
+            dataschema: "urn:warehouse:warehouse-planning:analytics:LabourPlanCommitted:v1"
+            data:
+              site_id: "SIM1"
+              shift_id: "SHIFT-AM"
+              path_id: "PICK"
+              planned_heads: 15
+              rate_units_per_hour: 112.5
+              hours: 7.5
+              installed_stations: 16
+              shift_start: "2026-10-05T08:00:00Z"
+              heads_source: "forecast"
+              scheduled_shift_id: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"
               version: 3
 
     LabourPlanDriftDetectedAnalytics:
@@ -1771,6 +1867,106 @@ components:
                 - path_id: "PACK"
                   process_type: "PACK"
               status: "RETIRED"
+              version: 3
+
+    ShiftScheduled:
+      name: ShiftScheduled
+      title: Shift scheduled (consumed)
+      summary: workforce-scheduling scheduled a shift, or its window or breaks changed.
+      description: |
+        CONSUMED from `warehouse.workforce-scheduling.events` (producer: workforce-scheduling, its own
+        `apis/asyncapi.yaml`, ADR 0005 and ADR 0009). The FULL current state of the shift at its
+        `version`; a reschedule raises it again with the new window. Applied to the local
+        `scheduled_shifts` copy only when `version` is HIGHER than the stored one. `type` =
+        `com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled`, `subject` and Kafka key =
+        `scheduled_shift_id`. Only the window is read; the breaks and the pattern version are not.
+      contentType: application/cloudevents+json
+      tags:
+        - name: consumed
+        - name: warehouse-planning
+      payload:
+        $ref: "#/components/schemas/ShiftScheduledEvent"
+      examples:
+        - name: scheduled
+          summary: A night shift at version 1, 22:00 to 06:00 at -03:00.
+          payload:
+            specversion: "1.0"
+            id: "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e01"
+            source: "/warehouse/workforce-scheduling"
+            type: "com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled"
+            subject: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"
+            time: "2026-12-01T12:00:00Z"
+            datacontenttype: "application/json"
+            dataschema: "urn:warehouse:workforce-scheduling:events:ShiftScheduled:v1"
+            data:
+              scheduled_shift_id: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"
+              site: "WH1"
+              shift_date: "2026-12-21"
+              shift_code: "NIGHT"
+              starts_at: "2026-12-21T22:00:00-03:00"
+              ends_at: "2026-12-22T06:00:00-03:00"
+              breaks:
+                - offset_minutes: 240
+                  minutes: 30
+                  paid: true
+              pattern_version: 1
+              version: 1
+        - name: rescheduled
+          summary: The same shift moved an hour later, at version 2.
+          payload:
+            specversion: "1.0"
+            id: "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e02"
+            source: "/warehouse/workforce-scheduling"
+            type: "com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled"
+            subject: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"
+            time: "2026-12-01T13:00:00Z"
+            datacontenttype: "application/json"
+            dataschema: "urn:warehouse:workforce-scheduling:events:ShiftScheduled:v1"
+            data:
+              scheduled_shift_id: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"
+              site: "WH1"
+              shift_date: "2026-12-21"
+              shift_code: "NIGHT"
+              starts_at: "2026-12-21T23:00:00-03:00"
+              ends_at: "2026-12-22T07:00:00-03:00"
+              breaks: []
+              pattern_version: 1
+              version: 2
+
+    ShiftCancelled:
+      name: ShiftCancelled
+      title: Shift cancelled (consumed)
+      summary: workforce-scheduling cancelled a shift.
+      description: |
+        CONSUMED from `warehouse.workforce-scheduling.events`. Terminal for the shift (no
+        higher-versioned ShiftScheduled follows it), carrying the site, the date, the code and the
+        `version` so that a copy that never saw the shift keeps a tombstone and refuses a lower or
+        equal ShiftScheduled. It holds no window. `type` =
+        `com.warehouse.wms.workforce-scheduling.shift.ShiftCancelled`.
+      contentType: application/cloudevents+json
+      tags:
+        - name: consumed
+        - name: warehouse-planning
+      payload:
+        $ref: "#/components/schemas/ShiftCancelledEvent"
+      examples:
+        - name: cancelled
+          summary: The shift cancelled at version 3.
+          payload:
+            specversion: "1.0"
+            id: "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e03"
+            source: "/warehouse/workforce-scheduling"
+            type: "com.warehouse.wms.workforce-scheduling.shift.ShiftCancelled"
+            subject: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"
+            time: "2026-12-01T14:00:00Z"
+            datacontenttype: "application/json"
+            dataschema: "urn:warehouse:workforce-scheduling:events:ShiftCancelled:v1"
+            data:
+              scheduled_shift_id: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"
+              site: "WH1"
+              shift_date: "2026-12-21"
+              shift_code: "NIGHT"
+              reason_code: "SITE_CLOSED"
               version: 3
 
   schemas:
@@ -2499,6 +2695,13 @@ components:
           enum: [request, forecast]
           description: request = the caller sent planned_heads; forecast = derived from the stored workload forecast.
           example: "forecast"
+        scheduled_shift_id:
+          type: string
+          minLength: 1
+          description: >-
+            Optional, additive to v1 (docs/adr/0029): the workforce-scheduling shift the plan names, next to the
+            legacy shift_id. OMITTED (never null, never empty) when the plan names none.
+          example: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"
         version:
           type: integer
           format: int64
@@ -3047,6 +3250,90 @@ components:
           type: integer
           format: int64
           minimum: 1
+    ShiftScheduledData:
+      type: object
+      description: >-
+        The full current state of one scheduled shift, as this service reads it from workforce-scheduling's
+        ShiftScheduled `data` (hand-mirrored, never imported; docs/adr/0029). The breaks and the pattern
+        version are not read. Applied only when `version` is higher than the stored one.
+      required: [scheduled_shift_id, site, shift_date, shift_code, starts_at, ends_at, version]
+      properties:
+        scheduled_shift_id:
+          type: string
+          minLength: 1
+          example: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"
+        site:
+          type: string
+          minLength: 1
+          example: "WH1"
+        shift_date:
+          type: string
+          format: date
+          description: The local date of the shift at the site (YYYY-MM-DD).
+        shift_code:
+          type: string
+          minLength: 1
+          description: The shift pattern code (the legacy shift_id vocabulary).
+          example: "NIGHT"
+        starts_at:
+          type: string
+          format: date-time
+          description: RFC 3339 with the offset the shift stores; held as an instant.
+        ends_at:
+          type: string
+          format: date-time
+          description: RFC 3339; must be after starts_at (else dead-lettered).
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+    ShiftCancelledData:
+      type: object
+      description: >-
+        A scheduled shift was cancelled, as this service reads it from workforce-scheduling's ShiftCancelled
+        `data` (docs/adr/0029). Holds no window; kept as a tombstone when the shift was never seen.
+      required: [scheduled_shift_id, site, shift_date, shift_code, version]
+      properties:
+        scheduled_shift_id:
+          type: string
+          minLength: 1
+        site:
+          type: string
+          minLength: 1
+        shift_date:
+          type: string
+          format: date
+        shift_code:
+          type: string
+          minLength: 1
+        reason_code:
+          type: string
+          description: A code, never free text.
+          example: "SITE_CLOSED"
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+    ShiftScheduledEvent:
+      description: CloudEvents 1.0 envelope of workforce-scheduling's ShiftScheduled (consumed).
+      allOf:
+        - $ref: "#/components/schemas/CloudEventEnvelope"
+        - type: object
+          properties:
+            type:
+              const: "com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled"
+            data:
+              $ref: "#/components/schemas/ShiftScheduledData"
+    ShiftCancelledEvent:
+      description: CloudEvents 1.0 envelope of workforce-scheduling's ShiftCancelled (consumed).
+      allOf:
+        - $ref: "#/components/schemas/CloudEventEnvelope"
+        - type: object
+          properties:
+            type:
+              const: "com.warehouse.wms.workforce-scheduling.shift.ShiftCancelled"
+            data:
+              $ref: "#/components/schemas/ShiftCancelledData"
     ProcessFlowDefinedEvent:
       description: CloudEvents 1.0 envelope of process-path-management's ProcessFlowDefined (consumed).
       allOf:
