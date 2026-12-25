@@ -212,12 +212,12 @@ var errUndecodableClassification = errors.New("undecodable ProductClassified")
 // request. The use case validates sku and version itself.
 func productClassifiedRequestFrom(e ce.Event) (usecases.ApplyProductClassificationRequest, error) {
 	var data productClassifiedData
-	if err := e.DataAs(&data); err != nil {
+	if err := cloudevents.DataAs(e, &data); err != nil {
 		return usecases.ApplyProductClassificationRequest{}, fmt.Errorf("%w: decode data: %w", errUndecodableClassification, err)
 	}
 	if e.Subject() != "" && data.SKU != "" && e.Subject() != data.SKU {
 		return usecases.ApplyProductClassificationRequest{},
-			fmt.Errorf("%w: subject %q does not match data.sku %q", errUndecodableClassification, e.Subject(), data.SKU)
+			fmt.Errorf("%w: subject does not match data.sku", errUndecodableClassification)
 	}
 	return usecases.ApplyProductClassificationRequest{
 		EventID: e.ID(),

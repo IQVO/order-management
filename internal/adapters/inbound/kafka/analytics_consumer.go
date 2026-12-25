@@ -11,6 +11,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/claudioed/order-management/internal/application/errdesc"
+
 	kafkago "github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
@@ -162,8 +164,8 @@ func (c *AnalyticsConsumer) consume(ctx context.Context, msg kafkago.Message) (c
 	defer span.End()
 
 	if err := c.HandleMessage(ctx, msg.Value); err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		span.RecordError(errors.New(errdesc.Safe(err)))
+		span.SetStatus(codes.Error, errdesc.Safe(err))
 		return ctx, err
 	}
 	return ctx, nil
@@ -200,7 +202,7 @@ func (c *AnalyticsConsumer) HandleMessage(ctx context.Context, raw []byte) error
 	}
 
 	var data analyticsData
-	if err := e.DataAs(&data); err != nil {
+	if err := cloudevents.DataAs(e, &data); err != nil {
 		return fmt.Errorf("analytics: decode data: %w", err)
 	}
 

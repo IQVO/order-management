@@ -335,13 +335,13 @@ func (c *Consumer) handle(ctx context.Context, msg kafkago.Message) error {
 	switch e.Type() {
 	case ceTypeCreated, ceTypeUpdated:
 		var data pathData
-		if err := e.DataAs(&data); err != nil {
+		if err := cloudevents.DataAs(e, &data); err != nil {
 			return fmt.Errorf("kafkacatalog: unmarshal %s data: %w", e.Type(), err)
 		}
 		c.applyUpsert(ctx, data)
 	case ceTypeDeactivated:
 		var data pathData
-		if err := e.DataAs(&data); err != nil {
+		if err := cloudevents.DataAs(e, &data); err != nil {
 			return fmt.Errorf("kafkacatalog: unmarshal %s data: %w", e.Type(), err)
 		}
 		c.applyDeactivated(data.PathId)
@@ -392,7 +392,7 @@ func parseCycleTime(ctx context.Context, raw, pathID string, logger *slog.Logger
 	if err != nil {
 		if logger != nil {
 			logger.WarnContext(ctx, "kafkacatalog: could not parse cycle_time_p95; treating as unknown",
-				"path_id", sanitizeLog(pathID), "cycle_time_p95", sanitizeLog(raw), "error", sanitizeErr(err))
+				"path_id", sanitizeLog(pathID))
 		}
 		return 0, false
 	}

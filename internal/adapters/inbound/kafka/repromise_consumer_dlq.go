@@ -6,6 +6,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/claudioed/order-management/internal/application/errdesc"
+
 	"github.com/cenkalti/backoff/v4"
 	ce "github.com/cloudevents/sdk-go/v2/event"
 	kafkago "github.com/segmentio/kafka-go"
@@ -109,7 +111,7 @@ func (c *RepromiseConsumer) dlqPublish(ctx context.Context, msg kafkago.Message,
 	headers := append([]kafkago.Header{}, msg.Headers...)
 	headers = append(headers,
 		kafkago.Header{Key: dlqHeaderSourceTopic, Value: []byte(c.reader.Config().Topic)},
-		kafkago.Header{Key: dlqHeaderError, Value: []byte(cause.Error())},
+		kafkago.Header{Key: dlqHeaderError, Value: []byte(errdesc.Safe(cause))},
 		kafkago.Header{Key: dlqHeaderFailedAt, Value: []byte(time.Now().UTC().Format(time.RFC3339))},
 	)
 	return writeDLQ(ctx, c.dlqWriter, kafkago.Message{

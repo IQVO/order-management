@@ -53,7 +53,7 @@ func (r ApplyProductClassificationRequest) Validate() error {
 	case r.Record.SKU == "":
 		return fmt.Errorf("%w: empty sku", ErrInvalidProductClassification)
 	case r.Record.Version < 1:
-		return fmt.Errorf("%w: sku %q has version %d, want >= 1", ErrInvalidProductClassification, r.Record.SKU, r.Record.Version)
+		return fmt.Errorf("%w: version must be >= 1", ErrInvalidProductClassification)
 	}
 	return nil
 }

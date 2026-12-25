@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/claudioed/order-management/internal/adapters/outbound/pgtrace"
+
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -77,7 +79,7 @@ func newPoolWithLimits(ctx context.Context, databaseURL string, maxConns int32, 
 	if err != nil {
 		return nil, err
 	}
-	cfg.ConnConfig.Tracer = otelpgx.NewTracer()
+	cfg.ConnConfig.Tracer = pgtrace.New()
 	cfg.MaxConns = maxConns
 	if readOnly {
 		if cfg.ConnConfig.RuntimeParams == nil {

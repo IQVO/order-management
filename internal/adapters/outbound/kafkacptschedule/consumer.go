@@ -335,7 +335,7 @@ func (c *Consumer) handle(msg kafkago.Message) error {
 	switch e.Type() {
 	case ceTypeChanged:
 		var data scheduleData
-		if err := e.DataAs(&data); err != nil {
+		if err := cloudevents.DataAs(e, &data); err != nil {
 			return fmt.Errorf("kafkacptschedule: unmarshal %s data: %w", e.Type(), err)
 		}
 		if data.SiteId == "" {

@@ -32,6 +32,9 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/claudioed/order-management/internal/adapters/kafka/cloudevents"
+	"github.com/claudioed/order-management/internal/application/errdesc"
+
 	"github.com/cenkalti/backoff/v4"
 	ce "github.com/cloudevents/sdk-go/v2/event"
 	kafkago "github.com/segmentio/kafka-go"
@@ -229,7 +232,7 @@ func planningRequestFrom(e ce.Event) (usecases.ApplyPlannedCapacityRequest, bool
 	}
 
 	var data capacityPlanData
-	if err := e.DataAs(&data); err != nil {
+	if err := cloudevents.DataAs(e, &data); err != nil {
 		return usecases.ApplyPlannedCapacityRequest{}, false, fmt.Errorf("decode %s data: %w", e.Type(), err)
 	}
 	if err := subjectMatchesPlan(e, data.PlanID); err != nil {
@@ -253,7 +256,7 @@ func planningRequestFrom(e ce.Event) (usecases.ApplyPlannedCapacityRequest, bool
 // (order.PlannedCapacityWindow.ReplacementOf).
 func supersededRequestFrom(e ce.Event) (usecases.ApplyPlannedCapacityRequest, bool, error) {
 	var data capacityPlanSupersededData
-	if err := e.DataAs(&data); err != nil {
+	if err := cloudevents.DataAs(e, &data); err != nil {
 		return usecases.ApplyPlannedCapacityRequest{}, false, fmt.Errorf("decode %s data: %w", e.Type(), err)
 	}
 	if err := subjectMatchesPlan(e, data.PlanID); err != nil {
@@ -276,7 +279,7 @@ func supersededRequestFrom(e ce.Event) (usecases.ApplyPlannedCapacityRequest, bo
 // different plan than its data (key and subject = the plan id).
 func subjectMatchesPlan(e ce.Event, planID string) error {
 	if e.Subject() != "" && planID != "" && e.Subject() != planID {
-		return fmt.Errorf("%s: subject %q does not match data.plan_id %q", e.Type(), e.Subject(), planID)
+		return fmt.Errorf("%s: subject does not match data.plan_id", e.Type())
 	}
 	return nil
 }
@@ -333,7 +336,7 @@ func (c *PlannedCapacityConsumer) dlqPublish(ctx context.Context, msg kafkago.Me
 	headers := append([]kafkago.Header{}, msg.Headers...)
 	headers = append(headers,
 		kafkago.Header{Key: dlqHeaderSourceTopic, Value: []byte(c.reader.Config().Topic)},
-		kafkago.Header{Key: dlqHeaderError, Value: []byte(cause.Error())},
+		kafkago.Header{Key: dlqHeaderError, Value: []byte(errdesc.Safe(cause))},
 		kafkago.Header{Key: dlqHeaderFailedAt, Value: []byte(time.Now().UTC().Format(time.RFC3339))},
 	)
 	return writeDLQ(ctx, c.dlqWriter, kafkago.Message{Key: msg.Key, Value: msg.Value, Headers: headers})

@@ -9,6 +9,8 @@ import (
 	"io"
 	"log/slog"
 
+	"github.com/claudioed/order-management/internal/application/errdesc"
+
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"go.opentelemetry.io/otel"
@@ -72,8 +74,8 @@ func answer(ctx context.Context, deps Deps, ec *a2asrv.ExecutorContext) a2a.Even
 
 	dto, summary, p := run(ctx, deps, req)
 	if p != nil {
-		span.RecordError(errors.New(p.Detail))
-		span.SetStatus(codes.Error, p.Detail)
+		span.RecordError(errors.New(p.Title))
+		span.SetStatus(codes.Error, p.Title)
 		return reply(ec, envelope{Skill: req.Skill, Problem: p}, p.summary())
 	}
 	return reply(ec, envelope{Skill: req.Skill, Data: dto}, summary)
@@ -220,7 +222,7 @@ func problemFromUseCase(ctx context.Context, err error) *problem {
 	case errors.Is(err, shared.ErrEmptyOrderID):
 		return &problem{Type: problemTypeBase + "empty-order-id", Title: "Order id must not be empty", Detail: "orderId is required", Status: 400}
 	default:
-		slog.ErrorContext(ctx, "a2a skill failed", "error", logReplacer.Replace(err.Error()))
+		slog.ErrorContext(ctx, "a2a skill failed", "error", logReplacer.Replace(errdesc.Safe(err)))
 		return &problem{Type: problemTypeBase + "internal-error", Title: "An unexpected internal error occurred", Detail: "the skill failed; see server logs (trace id in the response metadata)", Status: 500}
 	}
 }

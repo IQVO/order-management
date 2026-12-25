@@ -383,7 +383,7 @@ func (c *Consumer) handle(msg kafkago.Message) error {
 	switch e.Type() {
 	case ceTypeChanged:
 		var data capacityData
-		if err := e.DataAs(&data); err != nil {
+		if err := cloudevents.DataAs(e, &data); err != nil {
 			return fmt.Errorf("kafkapathcapacity: unmarshal %s data: %w", e.Type(), err)
 		}
 		if data.PathId == "" {

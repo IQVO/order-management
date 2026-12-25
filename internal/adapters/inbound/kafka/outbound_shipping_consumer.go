@@ -40,6 +40,9 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/claudioed/order-management/internal/adapters/kafka/cloudevents"
+	"github.com/claudioed/order-management/internal/application/errdesc"
+
 	"github.com/cenkalti/backoff/v4"
 	ce "github.com/cloudevents/sdk-go/v2/event"
 	kafkago "github.com/segmentio/kafka-go"
@@ -222,7 +225,7 @@ func outboundShippingRequestFrom(e ce.Event) (outboundShippingRequest, bool, err
 	switch e.Type() {
 	case ceTypeShipmentConfirmed:
 		var data shipmentConfirmedData
-		if err := e.DataAs(&data); err != nil {
+		if err := cloudevents.DataAs(e, &data); err != nil {
 			return outboundShippingRequest{}, false, fmt.Errorf("decode %s data: %w", e.Type(), err)
 		}
 		ids := make([]shared.OrderId, 0, len(data.Orders))
@@ -237,7 +240,7 @@ func outboundShippingRequestFrom(e ce.Event) (outboundShippingRequest, bool, err
 		}}, true, nil
 	case ceTypePackageMissedLoad:
 		var data packageMissedLoadData
-		if err := e.DataAs(&data); err != nil {
+		if err := cloudevents.DataAs(e, &data); err != nil {
 			return outboundShippingRequest{}, false, fmt.Errorf("decode %s data: %w", e.Type(), err)
 		}
 		if data.SourceOrderId == "" {
@@ -307,7 +310,7 @@ func (c *OutboundShippingConsumer) dlqPublish(ctx context.Context, msg kafkago.M
 	headers := append([]kafkago.Header{}, msg.Headers...)
 	headers = append(headers,
 		kafkago.Header{Key: dlqHeaderSourceTopic, Value: []byte(c.reader.Config().Topic)},
-		kafkago.Header{Key: dlqHeaderError, Value: []byte(cause.Error())},
+		kafkago.Header{Key: dlqHeaderError, Value: []byte(errdesc.Safe(cause))},
 		kafkago.Header{Key: dlqHeaderFailedAt, Value: []byte(time.Now().UTC().Format(time.RFC3339))},
 	)
 	return writeDLQ(ctx, c.dlqWriter, kafkago.Message{Key: msg.Key, Value: msg.Value, Headers: headers})

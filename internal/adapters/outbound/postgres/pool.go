@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/claudioed/order-management/internal/adapters/outbound/pgtrace"
+
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -67,7 +69,7 @@ func NewPoolWithLimits(ctx context.Context, databaseURL string, maxConns int32, 
 		_, err := conn.Exec(ctx, fmt.Sprintf("SET statement_timeout = '%s'", statementTimeout))
 		return err
 	}
-	config.ConnConfig.Tracer = otelpgx.NewTracer()
+	config.ConnConfig.Tracer = pgtrace.New()
 	return newInstrumentedPool(ctx, config)
 }
 

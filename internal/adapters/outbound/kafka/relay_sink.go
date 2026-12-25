@@ -2,7 +2,10 @@ package kafka
 
 import (
 	"context"
+	"errors"
 	"fmt"
+
+	"github.com/claudioed/order-management/internal/application/errdesc"
 
 	kafkago "github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel"
@@ -58,8 +61,8 @@ func (s *RelaySink) Send(ctx context.Context, enc Encoded) error {
 
 	msg := kafkago.Message{Topic: enc.Topic, Key: enc.Key, Value: enc.Value, Headers: enc.Headers}
 	if err := s.writer.WriteMessages(ctx, msg); err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		span.RecordError(errors.New(errdesc.Safe(err)))
+		span.SetStatus(codes.Error, errdesc.Safe(err))
 		return fmt.Errorf("kafka: relay send %s to %s: %w", enc.EventType, enc.Topic, err)
 	}
 	return nil

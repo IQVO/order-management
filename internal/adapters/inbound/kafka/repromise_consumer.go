@@ -35,6 +35,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/claudioed/order-management/internal/application/errdesc"
+
 	"github.com/cenkalti/backoff/v4"
 	ce "github.com/cloudevents/sdk-go/v2/event"
 	kafkago "github.com/segmentio/kafka-go"
@@ -359,13 +361,13 @@ func (c *RepromiseConsumer) handleFulfillmentEvent(ctx context.Context, e ce.Eve
 	switch e.Type() {
 	case ceTypeTaskCPTMissed:
 		var data taskCPTMissedData
-		if err := e.DataAs(&data); err != nil {
+		if err := cloudevents.DataAs(e, &data); err != nil {
 			return fmt.Errorf("repromise: decode %s data: %w", e.Type(), err)
 		}
 		orderRef, reason = data.OrderRef, reasonTaskCPTMissed
 	case ceTypePackageManifested:
 		var data packageManifestedData
-		if err := e.DataAs(&data); err != nil {
+		if err := cloudevents.DataAs(e, &data); err != nil {
 			return fmt.Errorf("repromise: decode %s data: %w", e.Type(), err)
 		}
 		orderRef, reason = data.OrderRef, reasonPackageManifested
@@ -376,7 +378,7 @@ func (c *RepromiseConsumer) handleFulfillmentEvent(ctx context.Context, e ce.Eve
 	orderID, lineNo, ok := usecases.ParseWorkUnitID(orderRef)
 	if !ok {
 		c.log(ctx, "repromise: order_ref does not parse as a WorkUnitId, skipping",
-			logKeyCeID, e.ID(), logKeyCeType, e.Type(), "order_ref", orderRef)
+			logKeyCeID, e.ID(), logKeyCeType, e.Type())
 		return nil
 	}
 
@@ -424,8 +426,8 @@ func endConsumeSpan(span trace.Span, err *error) {
 
 // recordSpanError marks span as failed without changing any control flow.
 func recordSpanError(span trace.Span, err error) {
-	span.RecordError(err)
-	span.SetStatus(codes.Error, err.Error())
+	span.RecordError(errors.New(errdesc.Safe(err)))
+	span.SetStatus(codes.Error, errdesc.Safe(err))
 }
 
 func (c *RepromiseConsumer) log(ctx context.Context, msg string, args ...any) {

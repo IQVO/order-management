@@ -62,6 +62,11 @@ backlog, only for messages that arrive after they have caught up, and for any
 message that fails. Otherwise each restart would append thousands of spans to
 traces that finished long ago.
 
+Telemetry (logs, span status and events, `x-dlq-error`) carries no payload
+values. Error text goes through `application/errdesc`, CloudEvents data is
+decoded with `cloudevents.DataAs`, and every pool uses the redacting
+`outbound/pgtrace` tracer, which keeps the SQLSTATE.
+
 The frontend is static nginx with no server-side code and is out of scope.
 
 ## Consequences

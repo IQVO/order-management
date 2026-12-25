@@ -4,6 +4,9 @@ package consumespan
 
 import (
 	"context"
+	"errors"
+
+	"github.com/claudioed/order-management/internal/application/errdesc"
 
 	kafkago "github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel"
@@ -61,6 +64,6 @@ func start(ctx context.Context, tracerName string, msg kafkago.Message) (context
 }
 
 func fail(span trace.Span, err error) {
-	span.RecordError(err)
-	span.SetStatus(codes.Error, err.Error())
+	span.RecordError(errors.New(errdesc.Safe(err)))
+	span.SetStatus(codes.Error, errdesc.Safe(err))
 }
