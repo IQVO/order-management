@@ -113,6 +113,8 @@ spec:
               value: "order-management-a2a"
             - name: SERVICE_VERSION
               value: {{ .Values.image.tag | default .Chart.AppVersion | quote }}
+            - name: ENVIRONMENT
+              value: {{ .Values.environment | quote }}
             {{- end }}
             {{- range .Values.a2a.extraEnv }}
             - {{ toYaml . | nindent 14 | trim }}

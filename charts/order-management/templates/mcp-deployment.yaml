@@ -86,6 +86,8 @@ spec:
               value: "order-management-mcp"
             - name: SERVICE_VERSION
               value: {{ .Values.image.tag | default .Chart.AppVersion | quote }}
+            - name: ENVIRONMENT
+              value: {{ .Values.environment | quote }}
             {{- end }}
             {{- range .Values.mcp.extraEnv }}
             - {{ toYaml . | nindent 14 | trim }}

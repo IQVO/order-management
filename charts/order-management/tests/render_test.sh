@@ -135,4 +135,30 @@ a2a_route="$(helm template "$release" "$chart_dir" "${a2a_args[@]}" --set a2a.ro
 grep -q 'value: /api/a2a/order-management$' <<<"$a2a_route" || fail "the a2a route must serve /api/a2a/order-management"
 grep -q 'replacePrefixMatch: /$' <<<"$a2a_route" || fail "the a2a route must rewrite its prefix to /"
 
+# --- observability standard v2 (ADR-0059) -------------------------------------
+# Every Go component gets the OTLP endpoint, its own service name, the version
+# and the environment. The frontend is static nginx and has no telemetry.
+obs_args=("${a2a_args[@]}" --set mcp.enabled=true --set environment=obs-test --set image.tag=9.9.9)
+
+# assert_telemetry_env <manifest> <label> <service name>
+assert_telemetry_env() {
+  [[ "$(env_value "$1" OTEL_EXPORTER_OTLP_ENDPOINT || true)" == "http://otel-collector.observability.svc.cluster.local:4317" ]] || fail "$2: OTEL_EXPORTER_OTLP_ENDPOINT missing"
+  [[ "$(env_value "$1" OTEL_SERVICE_NAME || true)" == "$3" ]] || fail "$2: OTEL_SERVICE_NAME is not $3"
+  [[ "$(env_value "$1" SERVICE_VERSION || true)" == "9.9.9" ]] || fail "$2: SERVICE_VERSION missing"
+  [[ "$(env_value "$1" ENVIRONMENT || true)" == "obs-test" ]] || fail "$2: ENVIRONMENT (deployment.environment.name) missing"
+}
+
+for component in deployment:order-management mcp-deployment:order-management-mcp a2a-deployment:order-management-a2a \
+  projector-deployment:order-projector reports-deployment:order-reports; do
+  template="${component%%:*}.yaml"
+  rendered="$(helm template "$release" "$chart_dir" "${obs_args[@]}" --show-only "templates/$template")"
+  assert_telemetry_env "$rendered" "$template" "${component##*:}"
+done
+
+# The colocated agents pod keeps both containers' telemetry env.
+agents="$(helm template "$release" "$chart_dir" "${obs_args[@]}" --set agents.colocate=true --show-only templates/agents-deployment.yaml)"
+for var in OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME SERVICE_VERSION ENVIRONMENT; do
+  [[ "$(grep -c "name: $var\$" <<<"$agents")" == "2" ]] || fail "agents-deployment.yaml: $var must be set on both containers"
+done
+
 echo "order-management chart render assertions passed"

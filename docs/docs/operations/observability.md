@@ -7,7 +7,7 @@ description: Every OpenTelemetry metric instrument and span order-management emi
 
 # Observability
 
-All four binaries call the same `telemetry.Setup`
+All five binaries call the same `telemetry.Setup`
 (`internal/adapters/outbound/telemetry/telemetry.go`): a TracerProvider
 and a MeterProvider exporting over **OTLP/gRPC** to
 `OTEL_EXPORTER_OTLP_ENDPOINT` (default `localhost:4317`), a W3C
@@ -23,8 +23,8 @@ pushed every 15 s.
   reachable, telemetry is dropped and the failure is logged at DEBUG only
   (`opentelemetry error`).
 - **Resource attributes:** `service.name` (`OTEL_SERVICE_NAME`; defaults
-  `order-management`, `order-management-mcp`, `order-projector`,
-  `order-reports`), `service.version` (`SERVICE_VERSION`),
+  `order-management`, `order-management-mcp`,
+  `order-management-a2a`, `order-projector`, `order-reports`), `service.version` (`SERVICE_VERSION`),
   `deployment.environment.name` (`ENVIRONMENT`), plus whatever
   `OTEL_RESOURCE_ATTRIBUTES` adds (read by the SDK's default resource).
 
@@ -50,12 +50,14 @@ gauge and the two release-confirmation counters) and
 
 | Instrument | Type | Unit | Attributes | Binaries |
 | --- | --- | --- | --- | --- |
-| `http.server.request.duration` | Float64Histogram, buckets 5 ms to 10 s | `s` | `http.method`, `http.scheme`, `http.route` (the chi pattern, for example `/orders/{id}`) | `cmd/order`, `cmd/order-reports`, `cmd/mcp` |
-| `http.server.active_requests` | Int64UpDownCounter | `{request}` | same | `cmd/order-reports`, `cmd/mcp` only (the OLTP router does not register it) |
+| `http.server.request.duration` | Float64Histogram, buckets 5 ms to 10 s | `s` | `http.method`, `http.scheme`, `http.route` (the chi pattern, for example `/orders/{id}`) | `cmd/order`, `cmd/order-reports`, `cmd/mcp`, `cmd/a2a` |
+| `http.server.active_requests` | Int64UpDownCounter | `{request}` | same | same four |
 
 otelchi records **no status-code attribute** on these metrics. Error
 rates have to come from Kong (`kong_http_requests_total{code=~"5.."}`),
 from the span status, or from the `status` field of the request log line.
+All four routers install one chain, `httpobs.UseObservability`; `/healthz`
+and `/readyz` are left out of spans, metrics and request logs.
 `cmd/order-projector` serves only `/healthz` on a plain `net/http` mux and
 emits no HTTP metrics.
 
@@ -69,7 +71,7 @@ emits no HTTP metrics.
 
 | Span name | Kind | Where | Notable attributes |
 | --- | --- | --- | --- |
-| `<route pattern>` such as `/orders/{id}` | server | otelchi on the `cmd/order`, `cmd/order-reports` and `cmd/mcp` routers | `http.route`, HTTP request semconv |
+| `<route pattern>` such as `/orders/{id}` | server | otelchi on the `cmd/order`, `cmd/order-reports`, `cmd/mcp` and `cmd/a2a` routers | `http.route`, HTTP request semconv |
 | `kafka.publish warehouse.order-management.events` | producer | `RelaySink.Send`, the **outbox relay path** — every `EVENT_PUBLISHER=kafka` publish goes through the outbox (ADR 0022, ADR 0055); one span per drained message, parent restored from the trace headers stored on the row at encode time (ADR 0057). `Publisher.Publish` emits the identical span on the direct path, which no runtime configuration selects | `messaging.system=kafka`, `messaging.destination.name`, `messaging.operation.name=publish`, `messaging.message.id` (the CloudEvents `id`), `cloudevents.event_type` |
 | `kafka.publish warehouse.order-management.analytics` | producer | `RelaySink.Send`, same relay path; `AnalyticsPublisher.Publish` emits the identical span on the direct path | same, without `messaging.message.id` |
 | `kafka.consume warehouse.fulfillment.events` | consumer | re-promise consumer | parent extracted from the message headers; `messaging.message.id`, `cloudevents.event_type`, `cloudevents.event_source` |
@@ -78,7 +80,12 @@ emits no HTTP metrics.
 | `kafka.consume warehouse.work-planning.events` | consumer | release-confirmation consumer (`RELEASE_CONFIRMATION_MODE=kafka`, ADR 0043) | parent extracted from the message headers; `messaging.system`, `messaging.destination.name`, `messaging.operation.name=process`, `messaging.message.id`, `cloudevents.event_type`, `cloudevents.event_source` |
 | `kafka.consume warehouse.outbound-shipping.events` | consumer | outbound-shipping consumer (`OUTBOUND_SHIPPING_CONSUMER_MODE=kafka`, ADR 0051) | parent extracted from the message headers (`otel.GetTextMapPropagator().Extract`) |
 | `kafka.consume warehouse.order-management.analytics` | consumer | analytics consumer in `cmd/order-projector` | parent extracted from the headers; `messaging.system`, `messaging.destination.name`, `messaging.operation.name=process` |
-| `mcp.tool get_order`, `mcp.tool get_promise_health` | internal | `cmd/mcp`, `internal/adapters/inbound/mcp/tools.go` | `mcp.tool.name`; status `Error` with the message when the tool fails |
+| `mcp.tool get_order`, `mcp.tool get_promise_health` | internal | `cmd/mcp`, `internal/adapters/inbound/mcp/tools.go` | `mcp.tool.name`; the error recorded and status `Error` when the tool fails |
+| `a2a.skill order_status`, `a2a.skill promise_health`, `a2a.skill unknown` | internal | `cmd/a2a` | `a2a.skill`; error recorded and status `Error` on a problem answer |
+| `HTTP POST`, `HTTP DELETE` | client | inventory-storage client (`otelhttp`), W3C context propagated | HTTP client semconv |
+| `query …`, `prepare …`, `pool.acquire` | client | `otelpgx` on every pgxpool; child spans only, never bound values | `db.*` |
+| `kafka.publish <topic>.dlq` | producer | every dead-letter publish, parented on the dead-lettered message's trace | `messaging.*` |
+| `kafka.consume <topic>` (replay caches) | consumer | `kafkacatalog`, `kafkacptschedule`, `kafkapathcapacity`: messages after the boot replay, and any that fail | `messaging.*` |
 
 With the transactional outbox the relay emits **one publish span per drained
 message** (`RelaySink.Send`, ADR 0057), parented on the trace context the
@@ -95,19 +102,19 @@ pinned end to end against real Postgres and Kafka by
 itself is pinned by `TestRelaySink_EmitsProducerSpan` and
 `TestRelaySink_ProducerSpanParent`.
 
-Postgres, the inventory-storage HTTP client and the Kafka replay caches
-(`kafkacatalog`, `kafkacptschedule`, `kafkapathcapacity`) are not
-instrumented.
+Every pgxpool also reports `pgxpool.*` pool statistics
+(`otelpgx.RecordStats`). See ADR 0059.
 
 ## Logs
 
 Every binary writes JSON lines to stdout through `log/slog`, at
-`LOG_LEVEL`. Standard fields are `time`, `level`, `msg`. The log lines do
-**not** carry `trace_id`/`span_id`: correlate by `request_id` or by time.
+`LOG_LEVEL`. Standard fields are `time`, `level`, `msg`. A line written
+with a context that carries a span also has `trace_id` and `span_id`
+(`telemetry.WithTraceContext`).
 
 | Message | Fields | Source |
 | --- | --- | --- |
-| `http request` | `method`, `route` (chi pattern; the sanitised raw path for a 404), `status`, `bytes`, `duration_ms`, `request_id` (chi `RequestID`) | `internal/adapters/inbound/http/logging.go`, on the `cmd/order` and `cmd/order-reports` routers |
+| `http request` | `method`, `route` (chi pattern; the sanitised raw path for a 404), `status`, `bytes`, `duration_ms`, `request_id` (chi `RequestID`) | `internal/adapters/httpobs/logging.go`, on every HTTP router |
 | `domain event published` | `event_name`, `payload` | log publisher (`EVENT_PUBLISHER=log`) |
 | `outbox relay pass failed` | `error` | outbox relay, ERROR |
 | `outbox relay: row reached the attempt cap and is no longer claimed` | `outbox_id`, `topic`, `event_type`, `key`, `attempts`, `max_attempts`, `error`, `rearm` | outbox relay, ERROR, once per row that reaches `OUTBOX_MAX_ATTEMPTS` (ADR 0040) |
