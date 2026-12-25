@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -76,6 +77,7 @@ func newPoolWithLimits(ctx context.Context, databaseURL string, maxConns int32, 
 	if err != nil {
 		return nil, err
 	}
+	cfg.ConnConfig.Tracer = otelpgx.NewTracer()
 	cfg.MaxConns = maxConns
 	if readOnly {
 		if cfg.ConnConfig.RuntimeParams == nil {
@@ -87,5 +89,13 @@ func newPoolWithLimits(ctx context.Context, databaseURL string, maxConns int32, 
 		_, err := conn.Exec(ctx, fmt.Sprintf("SET statement_timeout = '%s'", statementTimeout))
 		return err
 	}
-	return pgxpool.NewWithConfig(ctx, cfg)
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := otelpgx.RecordStats(pool); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("analyticsstore: record pool stats: %w", err)
+	}
+	return pool, nil
 }
