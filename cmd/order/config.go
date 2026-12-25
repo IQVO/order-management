@@ -8,6 +8,7 @@ import (
 	"time"
 
 	kafkaadapter "github.com/claudioed/order-management/internal/adapters/outbound/kafka"
+	"github.com/claudioed/order-management/internal/adapters/outbound/telemetry"
 	"github.com/claudioed/order-management/internal/application/usecases"
 	"github.com/claudioed/order-management/internal/domain/shared"
 )
@@ -27,7 +28,7 @@ func newLogger(level string) *slog.Logger {
 	default:
 		lvl = slog.LevelInfo
 	}
-	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lvl}))
+	return slog.New(telemetry.WithTraceContext(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lvl})))
 }
 
 // durationEnv reads a Go duration (e.g. "48h", "90m") from key, falling

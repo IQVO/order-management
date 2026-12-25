@@ -27,9 +27,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/riandyrn/otelchi"
-	otelchimetric "github.com/riandyrn/otelchi/metric"
 
+	"github.com/claudioed/order-management/internal/adapters/httpobs"
 	inboundmcp "github.com/claudioed/order-management/internal/adapters/inbound/mcp"
 	"github.com/claudioed/order-management/internal/adapters/outbound/analyticsstore"
 	"github.com/claudioed/order-management/internal/adapters/outbound/postgres"
@@ -54,7 +53,7 @@ func main() {
 func run() error {
 	serviceName := getenv("OTEL_SERVICE_NAME", "order-management-mcp")
 
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel(getenv("LOG_LEVEL", "info"))}))
+	logger := slog.New(telemetry.WithTraceContext(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel(getenv("LOG_LEVEL", "info"))})))
 	slog.SetDefault(logger)
 
 	// ADR 0055: DATABASE_URL is validated BEFORE telemetry, the listener
@@ -119,7 +118,7 @@ func run() error {
 		PromiseHealth: promiseHealthStore,
 	}
 	server := inboundmcp.NewServer(deps)
-	handler := newRouter(inboundmcp.Handler(server), serviceName)
+	handler := newRouter(inboundmcp.Handler(server), serviceName, logger)
 
 	srv := &http.Server{Addr: httpAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 
@@ -145,26 +144,12 @@ func run() error {
 // the REST routers. The Streamable HTTP endpoint stays mounted at "/" (and
 // any sub-path; "/*" also matches "/" in chi), exactly where the binary
 // has always served it. It is unauthenticated by decision (ADR-0012).
-func newRouter(mcpHandler http.Handler, serviceName string) http.Handler {
+func newRouter(mcpHandler http.Handler, serviceName string, logger *slog.Logger) http.Handler {
 	r := chi.NewRouter()
 	// Probe endpoints (/healthz) fire every few seconds per pod; excluding them
 	// from otelchi spans and the otelchimetric RED histogram keeps dashboards and
 	// traces free of health-check noise.
-	r.Use(otelchi.Middleware(serviceName, otelchi.WithChiRoutes(r),
-		otelchi.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/healthz" })))
-	metricCfg := otelchimetric.NewBaseConfig(serviceName)
-	requestDuration := otelchimetric.NewServerRequestDuration(metricCfg)
-	r.Use(func(next http.Handler) http.Handler {
-		instrumented := requestDuration(next)
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if req.URL.Path == "/healthz" {
-				next.ServeHTTP(w, req)
-				return
-			}
-			instrumented.ServeHTTP(w, req)
-		})
-	})
-	r.Use(otelchimetric.NewServerActiveRequests(metricCfg))
+	httpobs.UseObservability(r, r, serviceName, logger)
 	r.Handle("/*", mcpHandler)
 	return r
 }

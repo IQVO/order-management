@@ -65,16 +65,29 @@ func answer(ctx context.Context, deps Deps, ec *a2asrv.ExecutorContext) a2a.Even
 		return reply(ec, envelope{Problem: p}, p.summary())
 	}
 
-	ctx, span := otel.Tracer(tracerName).Start(ctx, "a2a.skill "+req.Skill)
+	name := spanSkillName(req.Skill)
+	ctx, span := otel.Tracer(tracerName).Start(ctx, "a2a.skill "+name)
 	defer span.End()
-	span.SetAttributes(attribute.String("a2a.skill", req.Skill))
+	span.SetAttributes(attribute.String("a2a.skill", name))
 
 	dto, summary, p := run(ctx, deps, req)
 	if p != nil {
+		span.RecordError(errors.New(p.Detail))
 		span.SetStatus(codes.Error, p.Detail)
 		return reply(ec, envelope{Skill: req.Skill, Problem: p}, p.summary())
 	}
 	return reply(ec, envelope{Skill: req.Skill, Data: dto}, summary)
+}
+
+// spanSkillName keeps the span name's cardinality bounded: the skill id is
+// chosen by the caller, so anything not advertised is reported as "unknown".
+func spanSkillName(skill string) string {
+	switch skill {
+	case skillOrderStatus, skillPromiseHealth:
+		return skill
+	default:
+		return "unknown"
+	}
 }
 
 // run dispatches one validated request to its skill and returns the data plus
@@ -168,11 +181,11 @@ func (d Deps) orderStatus(ctx context.Context, rawArgs json.RawMessage) (orderDT
 	}
 	orderID, err := shared.NewOrderId(args.OrderID)
 	if err != nil {
-		return orderDTO{}, problemFromUseCase(err)
+		return orderDTO{}, problemFromUseCase(ctx, err)
 	}
 	o, err := d.GetOrder.Execute(ctx, orderID)
 	if err != nil {
-		return orderDTO{}, problemFromUseCase(err)
+		return orderDTO{}, problemFromUseCase(ctx, err)
 	}
 	return toOrderDTO(o), nil
 }
@@ -200,14 +213,14 @@ func (d Deps) promiseHealthSkill(ctx context.Context, rawArgs json.RawMessage) (
 // they are deliberately not copied here (dead, untestable branches). Unlike
 // the REST reports route, the 500 detail is a fixed sentence and the cause is
 // logged: a delegating agent must not receive raw database text.
-func problemFromUseCase(err error) *problem {
+func problemFromUseCase(ctx context.Context, err error) *problem {
 	switch {
 	case errors.Is(err, usecases.ErrOrderNotFound):
 		return &problem{Type: problemTypeBase + "order-not-found", Title: "Order not found", Detail: err.Error(), Status: 404}
 	case errors.Is(err, shared.ErrEmptyOrderID):
 		return &problem{Type: problemTypeBase + "empty-order-id", Title: "Order id must not be empty", Detail: "orderId is required", Status: 400}
 	default:
-		slog.Error("a2a skill failed", "error", logReplacer.Replace(err.Error()))
+		slog.ErrorContext(ctx, "a2a skill failed", "error", logReplacer.Replace(err.Error()))
 		return &problem{Type: problemTypeBase + "internal-error", Title: "An unexpected internal error occurred", Detail: "the skill failed; see server logs (trace id in the response metadata)", Status: 500}
 	}
 }

@@ -55,7 +55,7 @@ func (uc *ApplyPlannedCapacity) Execute(ctx context.Context, req ApplyPlannedCap
 			return err
 		}
 		if !isNew {
-			uc.log("planned capacity: event already processed, skipping", "event_id", req.EventID)
+			uc.log(ctx, "planned capacity: event already processed, skipping", "event_id", req.EventID)
 			return nil
 		}
 		applied, err := uc.Windows.Upsert(ctx, req.Window)
@@ -63,16 +63,16 @@ func (uc *ApplyPlannedCapacity) Execute(ctx context.Context, req ApplyPlannedCap
 			return err
 		}
 		if !applied {
-			uc.log("planned capacity: stale or downgrading write ignored (last writer wins)",
+			uc.log(ctx, "planned capacity: stale or downgrading write ignored (last writer wins)",
 				"event_id", req.EventID, "plan_id", req.Window.PlanID)
 		}
 		return nil
 	})
 }
 
-func (uc *ApplyPlannedCapacity) log(msg string, args ...any) {
+func (uc *ApplyPlannedCapacity) log(ctx context.Context, msg string, args ...any) {
 	if uc.Logger != nil {
-		uc.Logger.Warn(msg, sanitizeArgs(args)...)
+		uc.Logger.WarnContext(ctx, msg, sanitizeArgs(args)...)
 	}
 }
 

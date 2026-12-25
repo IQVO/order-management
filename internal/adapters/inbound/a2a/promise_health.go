@@ -148,11 +148,11 @@ func (d Deps) promiseHealth(ctx context.Context, args promiseHealthArgs) (promis
 		return promiseHealthDTO{}, p
 	}
 	if d.PromiseHealth == nil {
-		return promiseHealthDTO{}, problemFromUseCase(errPromiseHealthNotWired)
+		return promiseHealthDTO{}, problemFromUseCase(ctx, errPromiseHealthNotWired)
 	}
 	rows, err := d.PromiseHealth.QueryPromiseHealth(ctx, from, to, args.PathID)
 	if err != nil {
-		return promiseHealthDTO{}, problemFromUseCase(fmt.Errorf("%w: %w", errReportStore, err))
+		return promiseHealthDTO{}, problemFromUseCase(ctx, fmt.Errorf("%w: %w", errReportStore, err))
 	}
 	return aggregatePromiseHealth(rows), nil
 }
