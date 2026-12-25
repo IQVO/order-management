@@ -284,11 +284,11 @@ func newRecoverBackoff() backoff.BackOff {
 // failure, or a DLQ publish failure, is the only thing that still
 // aborts the consume loop (a genuine infrastructure problem this
 // process cannot route around by itself).
-func (c *RepromiseConsumer) handleMessage(ctx context.Context, msg kafkago.Message) error {
+func (c *RepromiseConsumer) handleMessage(ctx context.Context, msg kafkago.Message) (retErr error) {
 	topic := c.reader.Config().Topic
 
 	msgCtx, span := c.startConsumeSpan(ctx, topic, msg)
-	defer span.End()
+	defer endConsumeSpan(span, &retErr)
 
 	e, decodeErr := cloudevents.Decode(msg.Value)
 	if decodeErr != nil {
@@ -410,6 +410,16 @@ func (c *RepromiseConsumer) startConsumeSpan(ctx context.Context, topic string, 
 			semconv.MessagingOperationName("process"),
 		),
 	)
+}
+
+// endConsumeSpan records the error a message's handling returned (a commit
+// or dead-letter failure) on its consume span and ends it. A shutdown
+// cancellation is not a failure.
+func endConsumeSpan(span trace.Span, err *error) {
+	if *err != nil && !errors.Is(*err, context.Canceled) {
+		recordSpanError(span, *err)
+	}
+	span.End()
 }
 
 // recordSpanError marks span as failed without changing any control flow.

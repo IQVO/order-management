@@ -9,6 +9,9 @@ import (
 	"github.com/cenkalti/backoff/v4"
 	ce "github.com/cloudevents/sdk-go/v2/event"
 	kafkago "github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // dlqTopicSuffix names the dead-letter topic this consumer publishes a
@@ -134,7 +137,10 @@ type dlqMessageWriter interface {
 // answers UnknownTopicOrPartition / LeaderNotAvailable for a few hundred
 // milliseconds. Any other error -- or exhausting the budget -- is returned,
 // so the caller still refuses to commit the offset (no message loss).
-func writeDLQ(ctx context.Context, w dlqMessageWriter, msg kafkago.Message) error {
+func writeDLQ(ctx context.Context, w dlqMessageWriter, msg kafkago.Message) (retErr error) {
+	ctx, span := startDLQSpan(ctx, msg)
+	defer endConsumeSpan(span, &retErr)
+
 	var err error
 	for attempt := 0; attempt < dlqTopicReadyAttempts; attempt++ {
 		if err = w.WriteMessages(ctx, msg); err == nil || !isTopicNotReady(err) {
@@ -169,3 +175,26 @@ const dlqBatchTimeout = 10 * time.Millisecond
 
 // dlqRequiredAcks makes a dead-letter write wait for every in-sync replica.
 const dlqRequiredAcks = kafkago.RequireAll
+
+// startDLQSpan starts the one producer span of a dead-letter publish. Its
+// parent is the trace context the dead-lettered message already carries, and
+// the headers are written unchanged, so a replay keeps the original parent.
+func startDLQSpan(ctx context.Context, msg kafkago.Message) (context.Context, trace.Span) {
+	var topic string
+	for _, h := range msg.Headers {
+		if h.Key == dlqHeaderSourceTopic {
+			topic = string(h.Value) + dlqTopicSuffix
+		}
+	}
+	headers := msg.Headers // Extract only reads
+	return otel.Tracer(tracerName).Start(
+		otel.GetTextMapPropagator().Extract(ctx, headerCarrier{headers: &headers}),
+		"kafka.publish "+topic,
+		trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(
+			semconv.MessagingSystemKafka,
+			semconv.MessagingDestinationName(topic),
+			semconv.MessagingOperationName("publish"),
+		),
+	)
+}

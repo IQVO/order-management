@@ -121,6 +121,7 @@ func addTool[In, Out any](
 
 		out, err := handle(ctx, in)
 		if err != nil {
+			span.RecordError(err)
 			span.SetStatus(codes.Error, err.Error())
 			return nil, zero, err
 		}

@@ -34,6 +34,7 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 
 	"github.com/claudioed/order-management/internal/adapters/kafka/cloudevents"
+	"github.com/claudioed/order-management/internal/adapters/kafka/consumespan"
 	"github.com/claudioed/order-management/internal/domain/order"
 	"github.com/claudioed/order-management/internal/pkg/logsanitize"
 )
@@ -265,6 +266,9 @@ func (c *Consumer) markReady() {
 	}
 }
 
+// tracerName scopes the consume spans this adapter emits.
+const tracerName = "github.com/claudioed/order-management/internal/adapters/outbound/kafkacptschedule"
+
 // Run consumes Topic until ctx is cancelled or the reader returns a
 // fatal error. A handling error is logged and the loop continues, so one
 // malformed message cannot wedge this consumer.
@@ -277,14 +281,17 @@ func (c *Consumer) Run(ctx context.Context) error {
 			}
 			return err
 		}
-		if err := c.handle(msg); err != nil {
+		msgCtx, err := consumespan.Process(ctx, tracerName, msg, c.Ready(), func(_ context.Context) error {
+			return c.handle(msg)
+		})
+		if err != nil {
 			if errors.Is(err, cloudevents.ErrNotCloudEvent) {
 				// Not a CloudEvents 1.0 event (e.g. the retired flat
 				// envelope): skip past it, never parse another shape.
-				c.Logger.WarnContext(ctx, "skipping non-CloudEvents message",
+				c.Logger.WarnContext(msgCtx, "skipping non-CloudEvents message",
 					"topic", msg.Topic, "offset", msg.Offset, "partition", msg.Partition, "error", sanitizeErr(err))
 			} else {
-				c.Logger.ErrorContext(ctx, "CPT schedule message handling failed",
+				c.Logger.ErrorContext(msgCtx, "CPT schedule message handling failed",
 					"topic", msg.Topic, "offset", msg.Offset, "partition", msg.Partition, "error", sanitizeErr(err))
 			}
 		}

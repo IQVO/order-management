@@ -331,8 +331,8 @@ func (c *OutboundShippingConsumer) startConsumeSpan(ctx context.Context, topic s
 	)
 }
 
-func (c *OutboundShippingConsumer) log(_ context.Context, msg string, args ...any) {
+func (c *OutboundShippingConsumer) log(ctx context.Context, msg string, args ...any) {
 	if c.logger != nil {
-		c.logger.Warn(msg, sanitizeArgs(args)...)
+		c.logger.WarnContext(ctx, msg, sanitizeArgs(args)...)
 	}
 }
