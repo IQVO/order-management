@@ -1279,10 +1279,11 @@ paths:
       description: >
         Verifies a bin's physical contents against system records. If the
         counted quantity matches system quantity, records a clean
-        CycleCountCompleted. A shortfall (counted < system) marks whichever
-        StockUnits cover the difference fully Unlocated (not split into
-        located/lost sub-quantities — kept simple by design) and publishes
-        ItemUnlocated per unit touched. An overage (counted > system) is
+        CycleCountCompleted. A shortfall (counted < system) publishes
+        ItemUnlocated per unit touched. By default (COUNT_SHORTFALL_MODE=unit)
+        the StockUnits covering the difference are marked wholly Unlocated;
+        with COUNT_SHORTFALL_MODE=exact only the missing quantity is, a unit
+        being split when needed (ADR 0062). An overage (counted > system) is
         reported as a DiscrepancyDetected/CycleCountCompleted(discrepancy=true)
         pair and recorded as one OPEN count overage per SKU of the optional
         `lines` breakdown (one naming no SKU when there is none): this
