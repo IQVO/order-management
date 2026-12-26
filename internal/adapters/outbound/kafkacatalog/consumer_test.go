@@ -316,13 +316,13 @@ func TestConsumer_ListActive_EmptyCache_ReturnsEmptySlice(t *testing.T) {
 func TestConsumer_ListActive_ReturnsEveryUpsertedPath(t *testing.T) {
 	c := newTestConsumer(&fakeReader{}, targetOffsets{})
 
-	if err := c.handle(envelopeMsg(t, 0, 0, ceTypeCreated, pathData{
+	if err := c.handle(context.Background(), envelopeMsg(t, 0, 0, ceTypeCreated, pathData{
 		PathId: "PICK", MatchPrefix: "pick", CycleTimeP95: "30m0s",
 		Eligibility: &eligibilityData{},
 	})); err != nil {
 		t.Fatalf("handle PICK: %v", err)
 	}
-	if err := c.handle(envelopeMsg(t, 0, 1, ceTypeCreated, pathData{
+	if err := c.handle(context.Background(), envelopeMsg(t, 0, 1, ceTypeCreated, pathData{
 		PathId: "SINGLES", MatchPrefix: "singles", CycleTimeP95: "10m0s",
 		Eligibility: &eligibilityData{},
 	})); err != nil {
@@ -353,13 +353,13 @@ func TestConsumer_ListActive_ReturnsEveryUpsertedPath(t *testing.T) {
 func TestConsumer_ListActive_DeactivatedPath_IsExcluded(t *testing.T) {
 	c := newTestConsumer(&fakeReader{}, targetOffsets{})
 
-	if err := c.handle(envelopeMsg(t, 0, 0, ceTypeCreated, pathData{
+	if err := c.handle(context.Background(), envelopeMsg(t, 0, 0, ceTypeCreated, pathData{
 		PathId: "PICK", MatchPrefix: "pick", CycleTimeP95: "30m0s",
 		Eligibility: &eligibilityData{},
 	})); err != nil {
 		t.Fatalf("handle create: %v", err)
 	}
-	if err := c.handle(envelopeMsg(t, 0, 1, ceTypeDeactivated, pathData{PathId: "PICK"})); err != nil {
+	if err := c.handle(context.Background(), envelopeMsg(t, 0, 1, ceTypeDeactivated, pathData{PathId: "PICK"})); err != nil {
 		t.Fatalf("handle deactivate: %v", err)
 	}
 
@@ -370,7 +370,7 @@ func TestConsumer_ListActive_DeactivatedPath_IsExcluded(t *testing.T) {
 
 func TestConsumer_LegacyFlatEnvelope_RejectedAndSkipped(t *testing.T) {
 	c := newTestConsumer(&fakeReader{}, targetOffsets{})
-	err := c.handle(legacyFlatMsg(t, 0, 0, "ProcessPathCreated", pathData{PathId: "PICK", MatchPrefix: "pick"}))
+	err := c.handle(context.Background(), legacyFlatMsg(t, 0, 0, "ProcessPathCreated", pathData{PathId: "PICK", MatchPrefix: "pick"}))
 	if !errors.Is(err, cloudevents.ErrNotCloudEvent) {
 		t.Fatalf("err = %v, want ErrNotCloudEvent", err)
 	}
@@ -399,7 +399,7 @@ func TestConsumer_LegacyFlatEnvelope_RejectedAndSkipped(t *testing.T) {
 
 func TestConsumer_ShortTypeName_NotDispatched(t *testing.T) {
 	c := newTestConsumer(&fakeReader{}, targetOffsets{})
-	if err := c.handle(envelopeMsg(t, 0, 0, "ProcessPathCreated", pathData{PathId: "PICK", MatchPrefix: "pick"})); err != nil {
+	if err := c.handle(context.Background(), envelopeMsg(t, 0, 0, "ProcessPathCreated", pathData{PathId: "PICK", MatchPrefix: "pick"})); err != nil {
 		t.Fatalf("handle: %v", err)
 	}
 	if c.IsActive(shared.PathId("pick-1")) {

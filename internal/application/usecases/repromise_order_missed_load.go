@@ -67,7 +67,7 @@ func (uc *RepromiseOrder) ExecuteForMissedLoad(ctx context.Context, req Repromis
 			return err
 		}
 		if !isNew {
-			uc.log("repromise: event already processed, skipping", "event_id", req.SourceEventId)
+			uc.log(ctx, "repromise: event already processed, skipping", "event_id", req.SourceEventId)
 			return nil
 		}
 
@@ -95,28 +95,28 @@ func (uc *RepromiseOrder) missedLoadMoves(ctx context.Context, req RepromiseMiss
 		return nil, nil, nil, false, err
 	}
 	if o == nil {
-		uc.log("repromise: missed-load order not found, skipping",
+		uc.log(ctx, "repromise: missed-load order not found, skipping",
 			"event_id", req.SourceEventId, "order_id", req.OrderId.String())
 		return nil, nil, nil, false, nil
 	}
 
 	currentGroups := o.PromiseGroups()
 	if len(currentGroups) == 0 {
-		uc.log("repromise: missed-load order has no current promise groups, skipping",
+		uc.log(ctx, "repromise: missed-load order has no current promise groups, skipping",
 			"event_id", req.SourceEventId, "order_id", req.OrderId.String())
 		return nil, nil, nil, false, nil
 	}
 
 	freshGroups, feasible := uc.freshPromiseGroups(o)
 	if !feasible {
-		uc.log("repromise: no fresh promise available for this order, skipping",
+		uc.log(ctx, "repromise: no fresh promise available for this order, skipping",
 			"event_id", req.SourceEventId, "order_id", req.OrderId.String())
 		return nil, nil, nil, false, nil
 	}
 
 	moved = movedGroups(currentGroups, freshGroups)
 	if len(moved) == 0 {
-		uc.log("repromise: promise unchanged, no re-promise needed",
+		uc.log(ctx, "repromise: promise unchanged, no re-promise needed",
 			"event_id", req.SourceEventId, "order_id", req.OrderId.String())
 		return nil, nil, nil, false, nil
 	}

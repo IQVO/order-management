@@ -47,6 +47,7 @@ import (
 	"github.com/claudioed/order-management/internal/adapters/outbound/postgres"
 	"github.com/claudioed/order-management/internal/adapters/outbound/telemetry"
 	"github.com/claudioed/order-management/internal/analytics/report"
+	"github.com/claudioed/order-management/internal/application/errdesc"
 	"github.com/claudioed/order-management/internal/application/ports"
 	"github.com/claudioed/order-management/internal/application/usecases"
 	"github.com/claudioed/order-management/internal/bootretry"
@@ -67,7 +68,7 @@ func run() error {
 
 	serviceName := getenv("OTEL_SERVICE_NAME", "order-management-a2a")
 
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel(getenv("LOG_LEVEL", "info"))}))
+	logger := slog.New(telemetry.WithTraceContext(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel(getenv("LOG_LEVEL", "info")), ReplaceAttr: errdesc.ReplaceAttr})))
 	slog.SetDefault(logger)
 
 	// Same non-blocking telemetry setup as the HTTP service: an unreachable
@@ -97,7 +98,7 @@ func run() error {
 	defer closeDeps()
 
 	card := inbounda2a.Card(inbounda2a.Config{AgentURL: cfg.agentURL, Version: version})
-	handler := newRouter(inbounda2a.Handler(inbounda2a.NewExecutor(deps)), card, serviceName)
+	handler := newRouter(inbounda2a.Handler(inbounda2a.NewExecutor(deps)), card, serviceName, logger)
 	srv := &http.Server{Addr: getenv("A2A_ADDR", ":8093"), Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	return serve(srv, logger)
 }

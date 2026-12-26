@@ -165,6 +165,7 @@ const sidebars: SidebarsConfig = {
         'adr/0056-the-projector-dials-only-configured-brokers',
         'adr/0057-the-outbox-relay-emits-the-producer-span',
         'adr/0058-allocation-events-carry-the-reservation-bins-and-containers',
+        'adr/0059-fleet-observability-standard-v2',
       ],
     },
   ],

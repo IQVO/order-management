@@ -20,8 +20,11 @@ package kafka
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/claudioed/order-management/internal/application/errdesc"
 
 	"github.com/google/uuid"
 	kafkago "github.com/segmentio/kafka-go"
@@ -389,8 +392,8 @@ func (p *Publisher) Publish(ctx context.Context, event shared.DomainEvent) error
 	otel.GetTextMapPropagator().Inject(ctx, headerCarrier{headers: &headers})
 
 	if err := p.writer.WriteMessages(ctx, kafkago.Message{Key: enc.key, Value: enc.value, Headers: headers}); err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		span.RecordError(errors.New(errdesc.Safe(err)))
+		span.SetStatus(codes.Error, errdesc.Safe(err))
 		return err
 	}
 

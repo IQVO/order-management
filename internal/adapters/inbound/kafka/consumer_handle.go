@@ -44,9 +44,9 @@ func handleEventMessage[T any](
 	requestFrom func(ce.Event) (T, bool, error),
 	invalidWhy string,
 	apply func(context.Context, T) error,
-) error {
+) (retErr error) {
 	msgCtx, span := c.startConsumeSpan(ctx, topic, msg)
-	defer span.End()
+	defer endConsumeSpan(span, &retErr)
 
 	e, err := cloudevents.Decode(msg.Value)
 	if err != nil {

@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/claudioed/order-management/internal/application/errdesc"
+
 	"github.com/claudioed/order-management/internal/domain/order"
 	"github.com/claudioed/order-management/internal/pkg/logsanitize"
 )
@@ -21,7 +23,7 @@ func (s *Server) orderResponse(ctx context.Context, o *order.Order) orderRespons
 	windows, err := s.CapacityConstraints.For(ctx, o)
 	if err != nil {
 		slog.WarnContext(ctx, "capacity constraint lookup failed; omitting annotation",
-			"order_id", logsanitize.Sanitize(o.ID().String()), "error", logsanitize.Sanitize(err.Error()))
+			"order_id", logsanitize.Sanitize(o.ID().String()), "error", logsanitize.Sanitize(errdesc.Safe(err)))
 		return resp
 	}
 	if len(windows) == 0 {

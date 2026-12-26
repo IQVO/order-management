@@ -1,6 +1,7 @@
 package kafkacatalog
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -26,7 +27,7 @@ func listedIntake(t *testing.T, c *Consumer, id shared.PathId) []shared.DemandSo
 func TestConsumer_DecodesIntakeOntoListActive(t *testing.T) {
 	c := newTestConsumer(&fakeReader{}, targetOffsets{})
 	// The exact data shape process-path-management's golden test pins.
-	if err := c.handle(envelopeMsg(t, 0, 0, ceTypeCreated, map[string]any{
+	if err := c.handle(context.Background(), envelopeMsg(t, 0, 0, ceTypeCreated, map[string]any{
 		"path_id": "PICK", "match_prefix": "pick", "direct": true, "required_capabilities": []string{"pick"},
 		"cycle_time_p95": "2h0m0s", "eligibility": map[string]any{}, "intake": []string{"CUSTOMER_ORDER"},
 	})); err != nil {
@@ -40,7 +41,7 @@ func TestConsumer_DecodesIntakeOntoListActive(t *testing.T) {
 
 func TestConsumer_AbsentIntake_DecodesAsEmpty(t *testing.T) {
 	c := newTestConsumer(&fakeReader{}, targetOffsets{})
-	if err := c.handle(envelopeMsg(t, 0, 0, ceTypeCreated, map[string]any{
+	if err := c.handle(context.Background(), envelopeMsg(t, 0, 0, ceTypeCreated, map[string]any{
 		"path_id": "PACK", "match_prefix": "pack", "cycle_time_p95": "2h0m0s", "eligibility": map[string]any{},
 	})); err != nil {
 		t.Fatalf("handle: %v", err)
@@ -52,12 +53,12 @@ func TestConsumer_AbsentIntake_DecodesAsEmpty(t *testing.T) {
 
 func TestConsumer_UpdatedEvent_ReplacesIntake(t *testing.T) {
 	c := newTestConsumer(&fakeReader{}, targetOffsets{})
-	if err := c.handle(envelopeMsg(t, 0, 0, ceTypeCreated, map[string]any{
+	if err := c.handle(context.Background(), envelopeMsg(t, 0, 0, ceTypeCreated, map[string]any{
 		"path_id": "PICK", "match_prefix": "pick", "cycle_time_p95": "2h0m0s", "eligibility": map[string]any{}, "intake": []string{},
 	})); err != nil {
 		t.Fatalf("handle created: %v", err)
 	}
-	if err := c.handle(envelopeMsg(t, 0, 1, ceTypeUpdated, map[string]any{
+	if err := c.handle(context.Background(), envelopeMsg(t, 0, 1, ceTypeUpdated, map[string]any{
 		"path_id": "PICK", "match_prefix": "pick", "cycle_time_p95": "2h0m0s", "eligibility": map[string]any{},
 		"intake": []string{"CUSTOMER_ORDER", "STOCK_TRANSFER"},
 	})); err != nil {
@@ -72,7 +73,7 @@ func TestConsumer_UpdatedEvent_ReplacesIntake(t *testing.T) {
 
 func TestConsumer_ListActiveIntakeIsADefensiveCopy(t *testing.T) {
 	c := newTestConsumer(&fakeReader{}, targetOffsets{})
-	if err := c.handle(envelopeMsg(t, 0, 0, ceTypeCreated, map[string]any{
+	if err := c.handle(context.Background(), envelopeMsg(t, 0, 0, ceTypeCreated, map[string]any{
 		"path_id": "PICK", "match_prefix": "pick", "cycle_time_p95": "2h0m0s", "eligibility": map[string]any{}, "intake": []string{"CUSTOMER_ORDER"},
 	})); err != nil {
 		t.Fatalf("handle: %v", err)

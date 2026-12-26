@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -24,7 +25,7 @@ func TestNewRouter_EmitsStandardHTTPServerMetricsAndServesHandler(t *testing.T) 
 	router := newRouter(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hit++
 		w.WriteHeader(http.StatusNoContent)
-	}), "order-management-mcp")
+	}), "order-management-mcp", slog.Default())
 
 	for _, path := range []string{"/", "/anything/else"} {
 		rec := httptest.NewRecorder()

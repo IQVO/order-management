@@ -58,6 +58,7 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 
 	"github.com/claudioed/order-management/internal/adapters/kafka/cloudevents"
+	"github.com/claudioed/order-management/internal/adapters/kafka/consumespan"
 	"github.com/claudioed/order-management/internal/domain/processpath"
 	"github.com/claudioed/order-management/internal/domain/shared"
 )
@@ -287,6 +288,9 @@ func (c *Consumer) Close() error {
 	return c.Reader.Close()
 }
 
+// tracerName scopes the consume spans this adapter emits.
+const tracerName = "github.com/claudioed/order-management/internal/adapters/outbound/kafkacatalog"
+
 // Run consumes Topic until ctx is cancelled or the reader returns a
 // fatal error. A handling error is logged and the loop continues, so one
 // malformed message cannot wedge this consumer.
@@ -299,14 +303,17 @@ func (c *Consumer) Run(ctx context.Context) error {
 			}
 			return err
 		}
-		if err := c.handle(msg); err != nil {
+		msgCtx, err := consumespan.Process(ctx, tracerName, msg, c.Ready(), func(ctx context.Context) error {
+			return c.handle(ctx, msg)
+		})
+		if err != nil {
 			if errors.Is(err, cloudevents.ErrNotCloudEvent) {
 				// Not a CloudEvents 1.0 event (e.g. the retired flat
 				// envelope): skip past it, never parse another shape.
-				c.Logger.WarnContext(ctx, "skipping non-CloudEvents message",
+				c.Logger.WarnContext(msgCtx, "skipping non-CloudEvents message",
 					"topic", msg.Topic, "offset", msg.Offset, "partition", msg.Partition, "error", sanitizeErr(err))
 			} else {
-				c.Logger.ErrorContext(ctx, "process-path catalogue message handling failed",
+				c.Logger.ErrorContext(msgCtx, "process-path catalogue message handling failed",
 					"topic", msg.Topic, "offset", msg.Offset, "partition", msg.Partition, "error", sanitizeErr(err))
 			}
 		}
@@ -319,7 +326,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 // cloudevents.ErrNotCloudEvent (Run logs it at WARN and moves on). The
 // catalogue is a last-write-wins snapshot per path, so no id dedupe is
 // needed: re-applying the same event is idempotent.
-func (c *Consumer) handle(msg kafkago.Message) error {
+func (c *Consumer) handle(ctx context.Context, msg kafkago.Message) error {
 	e, err := cloudevents.Decode(msg.Value)
 	if err != nil {
 		return fmt.Errorf("kafkacatalog: %w", err)
@@ -328,13 +335,13 @@ func (c *Consumer) handle(msg kafkago.Message) error {
 	switch e.Type() {
 	case ceTypeCreated, ceTypeUpdated:
 		var data pathData
-		if err := e.DataAs(&data); err != nil {
+		if err := cloudevents.DataAs(e, &data); err != nil {
 			return fmt.Errorf("kafkacatalog: unmarshal %s data: %w", e.Type(), err)
 		}
-		c.applyUpsert(data)
+		c.applyUpsert(ctx, data)
 	case ceTypeDeactivated:
 		var data pathData
-		if err := e.DataAs(&data); err != nil {
+		if err := cloudevents.DataAs(e, &data); err != nil {
 			return fmt.Errorf("kafkacatalog: unmarshal %s data: %w", e.Type(), err)
 		}
 		c.applyDeactivated(data.PathId)
@@ -346,11 +353,11 @@ func (c *Consumer) handle(msg kafkago.Message) error {
 	return nil
 }
 
-func (c *Consumer) applyUpsert(data pathData) {
+func (c *Consumer) applyUpsert(ctx context.Context, data pathData) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	cycleTime, cycleTimeKnown := parseCycleTime(data.CycleTimeP95, data.PathId, c.Logger)
+	cycleTime, cycleTimeKnown := parseCycleTime(ctx, data.CycleTimeP95, data.PathId, c.Logger)
 
 	c.paths[strings.ToUpper(data.PathId)] = processpath.PathDefinition{
 		Id:                      data.PathId,
@@ -377,15 +384,15 @@ func toDemandSources(raw []string) []shared.DemandSource {
 // or unparseable value is logged and treated as "unknown" — the decoder
 // never crashes the consumer over a malformed cycle time; PromisePolicy
 // falls back to LeadTimePolicy whenever known is false.
-func parseCycleTime(raw, pathID string, logger *slog.Logger) (time.Duration, bool) {
+func parseCycleTime(ctx context.Context, raw, pathID string, logger *slog.Logger) (time.Duration, bool) {
 	if raw == "" {
 		return 0, false
 	}
 	d, err := time.ParseDuration(raw)
 	if err != nil {
 		if logger != nil {
-			logger.Warn("kafkacatalog: could not parse cycle_time_p95; treating as unknown",
-				"path_id", sanitizeLog(pathID), "cycle_time_p95", sanitizeLog(raw), "error", sanitizeErr(err))
+			logger.WarnContext(ctx, "kafkacatalog: could not parse cycle_time_p95; treating as unknown",
+				"path_id", sanitizeLog(pathID))
 		}
 		return 0, false
 	}

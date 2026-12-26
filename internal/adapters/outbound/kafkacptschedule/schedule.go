@@ -1,6 +1,7 @@
 package kafkacptschedule
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -31,7 +32,7 @@ func computeNextCutoffs(sched scheduleData, from time.Time, n int) ([]order.CPTW
 	}
 	loc, err := time.LoadLocation(sched.Timezone)
 	if err != nil {
-		return nil, fmt.Errorf("kafkacptschedule: load timezone %q: %w", sched.Timezone, err)
+		return nil, errors.New("kafkacptschedule: unknown timezone")
 	}
 
 	type candidate struct {
@@ -46,7 +47,7 @@ func computeNextCutoffs(sched scheduleData, from time.Time, n int) ([]order.CPTW
 	for _, cutoff := range sched.Cutoffs {
 		hour, minute, perr := parseLocalTime(cutoff.LocalTime)
 		if perr != nil {
-			return nil, fmt.Errorf("kafkacptschedule: cutoff %q: %w", cutoff.CptId, perr)
+			return nil, fmt.Errorf("kafkacptschedule: cutoff: %w", perr)
 		}
 		days := daySet(cutoff.DaysOfWeek)
 
@@ -86,7 +87,7 @@ func computeNextCutoffs(sched scheduleData, from time.Time, n int) ([]order.CPTW
 func parseLocalTime(s string) (hour, minute int, err error) {
 	t, err := time.Parse("15:04", s)
 	if err != nil {
-		return 0, 0, fmt.Errorf("invalid local_time %q: %w", s, err)
+		return 0, 0, errors.New("invalid local_time, want HH:MM")
 	}
 	return t.Hour(), t.Minute(), nil
 }

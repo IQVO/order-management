@@ -32,6 +32,9 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/claudioed/order-management/internal/adapters/kafka/cloudevents"
+	"github.com/claudioed/order-management/internal/application/errdesc"
+
 	"github.com/cenkalti/backoff/v4"
 	ce "github.com/cloudevents/sdk-go/v2/event"
 	kafkago "github.com/segmentio/kafka-go"
@@ -186,7 +189,7 @@ func releaseConfirmationRequestFrom(e ce.Event) (usecases.ConfirmReleaseRequest,
 		return usecases.ConfirmReleaseRequest{}, false, nil
 	}
 	var data workUnitCreatedData
-	if err := e.DataAs(&data); err != nil {
+	if err := cloudevents.DataAs(e, &data); err != nil {
 		return usecases.ConfirmReleaseRequest{}, false, fmt.Errorf("decode %s data: %w", e.Type(), err)
 	}
 	return usecases.ConfirmReleaseRequest{EventID: e.ID(), Reference: data.Reference, LineNo: data.LineNo}, true, nil
@@ -235,7 +238,7 @@ func (c *ReleaseConfirmationConsumer) dlqPublish(ctx context.Context, msg kafkag
 	headers := append([]kafkago.Header{}, msg.Headers...)
 	headers = append(headers,
 		kafkago.Header{Key: dlqHeaderSourceTopic, Value: []byte(c.reader.Config().Topic)},
-		kafkago.Header{Key: dlqHeaderError, Value: []byte(cause.Error())},
+		kafkago.Header{Key: dlqHeaderError, Value: []byte(errdesc.Safe(cause))},
 		kafkago.Header{Key: dlqHeaderFailedAt, Value: []byte(time.Now().UTC().Format(time.RFC3339))},
 	)
 	return writeDLQ(ctx, c.dlqWriter, kafkago.Message{Key: msg.Key, Value: msg.Value, Headers: headers})
