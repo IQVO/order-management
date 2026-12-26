@@ -47,6 +47,7 @@ info:
     ```
     com.warehouse.wes.work-planning.workunit.WorkReleased
     com.warehouse.wes.work-planning.workpool.PathCapacityChanged
+    com.warehouse.wes.work-planning.workpool.PathBacklogObserved
     ```
 
     The `entity` segment names the aggregate (or aggregate cluster) that
@@ -202,7 +203,8 @@ channels:
       this service emits is written here as a CloudEvents 1.0 event with
       `dataschema` `urn:warehouse:wes-work-planning:events:<EventName>:v1`,
       keyed by the aggregate id (the CloudEvents `subject`: work unit id for
-      WorkUnit events, path id otherwise).
+      WorkUnit events, `<site_id>/<path_id>` for PathBacklogObserved, path id
+      otherwise).
     subscribe:
       operationId: consumeWorkPlanningEvents
       summary: Consume domain events emitted by WES Work Planning & Release.
@@ -226,6 +228,7 @@ channels:
           - $ref: "#/components/messages/PathThrottled"
           - $ref: "#/components/messages/LaborReassignmentFlagged"
           - $ref: "#/components/messages/PathCapacityChanged"
+          - $ref: "#/components/messages/PathBacklogObserved"
 
   warehouse.wes.analytics:
     description: >-
@@ -1428,6 +1431,48 @@ components:
               cutoff_at: "2026-08-22T03:00:00Z"
               remaining_units: 0
               known: false
+
+    PathBacklogObserved:
+      name: PathBacklogObserved
+      title: Path Backlog Observed
+      summary: The full backlog of one process path at one site, by CPT cutoff.
+      description: >-
+        A snapshot, not a delta (ADR-0060): published per (site, path) with
+        open work on every pass, and once more with empty `buckets` when the
+        path drains. Keep only the greatest `version` per (`site_id`,
+        `path_id`). Off unless `PATH_BACKLOG_INTERVAL` is set. Work units with
+        no site are not included.
+      contentType: application/cloudevents+json
+      tags:
+        - name: workpool
+      payload:
+        $ref: "#/components/schemas/PathBacklogObservedEvent"
+      examples:
+        - name: pathBacklogObservedTwoCutoffs
+          summary: Open work of pick-to-tote at site-1 for two cutoffs.
+          payload:
+            specversion: "1.0"
+            id: 7e9f5b14-3d86-4c2a-9a95-4b8c0e3f7d62
+            source: /warehouse/wes-work-planning
+            type: com.warehouse.wes.work-planning.workpool.PathBacklogObserved
+            subject: site-1/pick-to-tote
+            time: "2026-08-21T22:40:00Z"
+            datacontenttype: application/json
+            dataschema: urn:warehouse:wes-work-planning:events:PathBacklogObserved:v1
+            data:
+              site_id: site-1
+              path_id: pick-to-tote
+              observed_at: "2026-08-21T22:40:00Z"
+              version: 12
+              window_seconds: 1800
+              completed_units: 34
+              buckets:
+                - cutoff_at: "2026-08-22T02:00:00Z"
+                  pending_units: 18
+                  released_units: 5
+                - cutoff_at: "2026-08-22T06:00:00Z"
+                  pending_units: 40
+                  released_units: 0
 
     WorkUnitCreatedAnalytics:
       name: WorkUnitCreatedAnalytics
@@ -3076,6 +3121,82 @@ components:
                     ceiling — only a backlog alarm threshold, not a
                     capacity figure) or when it is ReleaseFed with no WIP
                     limit provisioned. `true` otherwise.
+
+    PathBacklogObservedEvent:
+      title: PathBacklogObserved CloudEvent
+      description: CloudEvent envelope for a path backlog snapshot (ADR-0060).
+      allOf:
+        - $ref: "#/components/schemas/CloudEventBase"
+        - type: object
+          required:
+            - type
+            - dataschema
+            - data
+          properties:
+            type:
+              type: string
+              description: Fixed event type for this message.
+              const: "com.warehouse.wes.work-planning.workpool.PathBacklogObserved"
+            dataschema:
+              type: string
+              description: Fixed integration-payload schema id for this message.
+              const: "urn:warehouse:wes-work-planning:events:PathBacklogObserved:v1"
+            data:
+              type: object
+              description: The full backlog of one (site, path).
+              required:
+                - site_id
+                - path_id
+                - observed_at
+                - version
+                - window_seconds
+                - completed_units
+                - buckets
+              properties:
+                site_id:
+                  type: string
+                  description: Site code of the work units.
+                path_id:
+                  type: string
+                  description: Process path id.
+                observed_at:
+                  type: string
+                  format: date-time
+                  description: When the backlog was read.
+                version:
+                  type: integer
+                  format: int64
+                  description: Grows with every snapshot of this (site, path).
+                window_seconds:
+                  type: integer
+                  format: int32
+                  description: Length of the window `completed_units` covers.
+                completed_units:
+                  type: integer
+                  format: int32
+                  description: Work units completed in the window before `observed_at`.
+                buckets:
+                  type: array
+                  description: Open work by cutoff, ascending; empty once drained.
+                  items:
+                    type: object
+                    required:
+                      - cutoff_at
+                      - pending_units
+                      - released_units
+                    properties:
+                      cutoff_at:
+                        type: string
+                        format: date-time
+                        description: CPT cutoff of these units.
+                      pending_units:
+                        type: integer
+                        format: int32
+                        description: Units not yet released, blocked ones included.
+                      released_units:
+                        type: integer
+                        format: int32
+                        description: Units released and not yet completed.
 
     WorkUnitCreatedAnalyticsEvent:
       title: WorkUnitCreated analytics CloudEvent
