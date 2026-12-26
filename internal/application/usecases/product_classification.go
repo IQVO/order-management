@@ -53,7 +53,7 @@ func (r ApplyProductClassificationRequest) Validate() error {
 	case r.Record.SKU == "":
 		return fmt.Errorf("%w: empty sku", ErrInvalidProductClassification)
 	case r.Record.Version < 1:
-		return fmt.Errorf("%w: sku %q has version %d, want >= 1", ErrInvalidProductClassification, r.Record.SKU, r.Record.Version)
+		return fmt.Errorf("%w: version must be >= 1", ErrInvalidProductClassification)
 	}
 	return nil
 }
@@ -71,7 +71,7 @@ func (uc *ApplyProductClassification) Execute(ctx context.Context, req ApplyProd
 			return err
 		}
 		if !isNew {
-			uc.log("product classification: event already processed, skipping", "event_id", req.EventID)
+			uc.log(ctx, "product classification: event already processed, skipping", "event_id", req.EventID)
 			return nil
 		}
 		applied, err := uc.Copy.Upsert(ctx, req.Record)
@@ -79,15 +79,15 @@ func (uc *ApplyProductClassification) Execute(ctx context.Context, req ApplyProd
 			return err
 		}
 		if !applied {
-			uc.log("product classification: stale version ignored",
+			uc.log(ctx, "product classification: stale version ignored",
 				"event_id", req.EventID, "sku", req.Record.SKU, "version", req.Record.Version)
 		}
 		return nil
 	})
 }
 
-func (uc *ApplyProductClassification) log(msg string, args ...any) {
+func (uc *ApplyProductClassification) log(ctx context.Context, msg string, args ...any) {
 	if uc.Logger != nil {
-		uc.Logger.Warn(msg, sanitizeArgs(args)...)
+		uc.Logger.WarnContext(ctx, msg, sanitizeArgs(args)...)
 	}
 }

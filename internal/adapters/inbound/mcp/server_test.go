@@ -8,6 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	inboundmcp "github.com/claudioed/order-management/internal/adapters/inbound/mcp"
@@ -201,4 +205,31 @@ func TestServer_PromptGet(t *testing.T) {
 	if len(res.Messages) == 0 {
 		t.Fatal("investigate_order prompt returned no messages")
 	}
+}
+
+// Every tool call gets one span, and a failed call records its error on it.
+func TestServer_ToolSpanRecordsError(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)))
+	t.Cleanup(func() { otel.SetTracerProvider(previous) })
+
+	session := connect(t, newServer(t))
+	if _, err := session.CallTool(context.Background(), &sdk.CallToolParams{
+		Name:      "get_order",
+		Arguments: map[string]any{"orderId": "GHOST"},
+	}); err != nil {
+		t.Fatalf("call tool: %v", err)
+	}
+
+	for _, s := range rec.Ended() {
+		if s.Name() != "mcp.tool get_order" {
+			continue
+		}
+		if len(s.Events()) != 1 || s.Events()[0].Name != "exception" {
+			t.Errorf("events = %v, want the recorded error", s.Events())
+		}
+		return
+	}
+	t.Fatal(`no "mcp.tool get_order" span recorded`)
 }

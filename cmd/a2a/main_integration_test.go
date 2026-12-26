@@ -89,7 +89,7 @@ func TestA2AAgainstPostgres_ReadsWhatTheAPIWroteAndNeverWrites(t *testing.T) {
 	srv := httptest.NewServer(newRouter(
 		inbounda2a.Handler(inbounda2a.NewExecutor(deps)),
 		inbounda2a.Card(inbounda2a.Config{AgentURL: "http://placeholder.invalid/", Version: "it"}),
-		"order-management-a2a-it",
+		"order-management-a2a-it", slog.Default(),
 	))
 	t.Cleanup(srv.Close)
 	client, err := a2aclient.NewFromCard(ctx, inbounda2a.Card(inbounda2a.Config{AgentURL: srv.URL + "/", Version: "it"}))

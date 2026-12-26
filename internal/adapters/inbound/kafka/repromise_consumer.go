@@ -35,6 +35,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/claudioed/order-management/internal/application/errdesc"
+
 	"github.com/cenkalti/backoff/v4"
 	ce "github.com/cloudevents/sdk-go/v2/event"
 	kafkago "github.com/segmentio/kafka-go"
@@ -284,11 +286,11 @@ func newRecoverBackoff() backoff.BackOff {
 // failure, or a DLQ publish failure, is the only thing that still
 // aborts the consume loop (a genuine infrastructure problem this
 // process cannot route around by itself).
-func (c *RepromiseConsumer) handleMessage(ctx context.Context, msg kafkago.Message) error {
+func (c *RepromiseConsumer) handleMessage(ctx context.Context, msg kafkago.Message) (retErr error) {
 	topic := c.reader.Config().Topic
 
 	msgCtx, span := c.startConsumeSpan(ctx, topic, msg)
-	defer span.End()
+	defer endConsumeSpan(span, &retErr)
 
 	e, decodeErr := cloudevents.Decode(msg.Value)
 	if decodeErr != nil {
@@ -359,13 +361,13 @@ func (c *RepromiseConsumer) handleFulfillmentEvent(ctx context.Context, e ce.Eve
 	switch e.Type() {
 	case ceTypeTaskCPTMissed:
 		var data taskCPTMissedData
-		if err := e.DataAs(&data); err != nil {
+		if err := cloudevents.DataAs(e, &data); err != nil {
 			return fmt.Errorf("repromise: decode %s data: %w", e.Type(), err)
 		}
 		orderRef, reason = data.OrderRef, reasonTaskCPTMissed
 	case ceTypePackageManifested:
 		var data packageManifestedData
-		if err := e.DataAs(&data); err != nil {
+		if err := cloudevents.DataAs(e, &data); err != nil {
 			return fmt.Errorf("repromise: decode %s data: %w", e.Type(), err)
 		}
 		orderRef, reason = data.OrderRef, reasonPackageManifested
@@ -376,7 +378,7 @@ func (c *RepromiseConsumer) handleFulfillmentEvent(ctx context.Context, e ce.Eve
 	orderID, lineNo, ok := usecases.ParseWorkUnitID(orderRef)
 	if !ok {
 		c.log(ctx, "repromise: order_ref does not parse as a WorkUnitId, skipping",
-			logKeyCeID, e.ID(), logKeyCeType, e.Type(), "order_ref", orderRef)
+			logKeyCeID, e.ID(), logKeyCeType, e.Type())
 		return nil
 	}
 
@@ -412,10 +414,20 @@ func (c *RepromiseConsumer) startConsumeSpan(ctx context.Context, topic string, 
 	)
 }
 
+// endConsumeSpan records the error a message's handling returned (a commit
+// or dead-letter failure) on its consume span and ends it. A shutdown
+// cancellation is not a failure.
+func endConsumeSpan(span trace.Span, err *error) {
+	if *err != nil && !errors.Is(*err, context.Canceled) {
+		recordSpanError(span, *err)
+	}
+	span.End()
+}
+
 // recordSpanError marks span as failed without changing any control flow.
 func recordSpanError(span trace.Span, err error) {
-	span.RecordError(err)
-	span.SetStatus(codes.Error, err.Error())
+	span.RecordError(errors.New(errdesc.Safe(err)))
+	span.SetStatus(codes.Error, errdesc.Safe(err))
 }
 
 func (c *RepromiseConsumer) log(ctx context.Context, msg string, args ...any) {

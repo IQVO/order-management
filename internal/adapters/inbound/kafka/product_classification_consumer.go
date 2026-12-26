@@ -166,10 +166,10 @@ func (c *ProductClassificationConsumer) waitToRecover(ctx context.Context, polic
 // it is applied, ignored or deterministically skipped. It returns an error
 // (and commits nothing) when the use case or the commit failed, so the
 // caller retries the same message.
-func (c *ProductClassificationConsumer) handleMessage(ctx context.Context, msg kafkago.Message) error {
+func (c *ProductClassificationConsumer) handleMessage(ctx context.Context, msg kafkago.Message) (retErr error) {
 	topic := c.reader.Config().Topic
 	msgCtx, span := c.startConsumeSpan(ctx, topic, msg)
-	defer span.End()
+	defer endConsumeSpan(span, &retErr)
 
 	e, err := cloudevents.Decode(msg.Value)
 	if err != nil {
@@ -212,12 +212,12 @@ var errUndecodableClassification = errors.New("undecodable ProductClassified")
 // request. The use case validates sku and version itself.
 func productClassifiedRequestFrom(e ce.Event) (usecases.ApplyProductClassificationRequest, error) {
 	var data productClassifiedData
-	if err := e.DataAs(&data); err != nil {
+	if err := cloudevents.DataAs(e, &data); err != nil {
 		return usecases.ApplyProductClassificationRequest{}, fmt.Errorf("%w: decode data: %w", errUndecodableClassification, err)
 	}
 	if e.Subject() != "" && data.SKU != "" && e.Subject() != data.SKU {
 		return usecases.ApplyProductClassificationRequest{},
-			fmt.Errorf("%w: subject %q does not match data.sku %q", errUndecodableClassification, e.Subject(), data.SKU)
+			fmt.Errorf("%w: subject does not match data.sku", errUndecodableClassification)
 	}
 	return usecases.ApplyProductClassificationRequest{
 		EventID: e.ID(),

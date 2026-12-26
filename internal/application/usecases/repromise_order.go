@@ -96,7 +96,7 @@ func (uc *RepromiseOrder) Execute(ctx context.Context, req RepromiseOrderRequest
 			return err
 		}
 		if !isNew {
-			uc.log("repromise: event already processed, skipping", "event_id", req.SourceEventId)
+			uc.log(ctx, "repromise: event already processed, skipping", "event_id", req.SourceEventId)
 			return nil
 		}
 
@@ -105,34 +105,34 @@ func (uc *RepromiseOrder) Execute(ctx context.Context, req RepromiseOrderRequest
 			return err
 		}
 		if o == nil {
-			uc.log("repromise: order not found, skipping",
+			uc.log(ctx, "repromise: order not found, skipping",
 				"event_id", req.SourceEventId, "order_id", req.OrderId.String())
 			return nil
 		}
 
 		currentGroup, found := groupContainingLine(o.PromiseGroups(), req.LineNo)
 		if !found {
-			uc.log("repromise: line not found in any current promise group, skipping",
+			uc.log(ctx, "repromise: line not found in any current promise group, skipping",
 				"event_id", req.SourceEventId, "order_id", req.OrderId.String(), "line_no", req.LineNo)
 			return nil
 		}
 
 		freshGroups, ok := uc.freshPromiseGroups(o)
 		if !ok {
-			uc.log("repromise: no fresh promise available for this order, skipping",
+			uc.log(ctx, "repromise: no fresh promise available for this order, skipping",
 				"event_id", req.SourceEventId, "order_id", req.OrderId.String(), "line_no", req.LineNo)
 			return nil
 		}
 
 		freshGroup, found := groupContainingLine(freshGroups, req.LineNo)
 		if !found {
-			uc.log("repromise: line not found in the freshly recomputed promise groups, skipping",
+			uc.log(ctx, "repromise: line not found in the freshly recomputed promise groups, skipping",
 				"event_id", req.SourceEventId, "order_id", req.OrderId.String(), "line_no", req.LineNo)
 			return nil
 		}
 
 		if !promiseMoved(currentGroup.Promise, freshGroup.Promise) {
-			uc.log("repromise: promise unchanged, no re-promise needed",
+			uc.log(ctx, "repromise: promise unchanged, no re-promise needed",
 				"event_id", req.SourceEventId, "order_id", req.OrderId.String(), "line_no", req.LineNo)
 			return nil
 		}
@@ -231,8 +231,8 @@ func promiseMoved(current, fresh order.Promise) bool {
 		!current.CutoffAt.Equal(fresh.CutoffAt)
 }
 
-func (uc *RepromiseOrder) log(msg string, args ...any) {
+func (uc *RepromiseOrder) log(ctx context.Context, msg string, args ...any) {
 	if uc.Logger != nil {
-		uc.Logger.Warn(msg, sanitizeArgs(args)...)
+		uc.Logger.WarnContext(ctx, msg, sanitizeArgs(args)...)
 	}
 }

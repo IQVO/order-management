@@ -463,6 +463,11 @@ Other ADR-adjacent facts worth knowing without opening every file:
   `ALLOCATION_DETAIL_MODE=off|on` (default off = byte-identical events, NULL
   column). Not on analytics.
 
+- **0059 — fleet observability standard v2.** Trace ids on log lines, one
+  HTTP chain (`httpobs.UseObservability`, probes excluded), `otelhttp` client
+  transport, `otelpgx` on every pool, consumer/producer spans everywhere,
+  telemetry env on every Go chart component.
+
 - Gateway API `HTTPRoute` chart template exists (`charts/order-management`
   `values.yaml` `gatewayApi:` block, `enabled: false` by default) —
   it is not itself the subject of a numbered ADR in this list; check the

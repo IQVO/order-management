@@ -75,3 +75,4 @@ new record.
 | [0056](./0056-the-projector-dials-only-configured-brokers.md) | The projector dials only configured brokers | Accepted |
 | [0057](./0057-the-outbox-relay-emits-the-producer-span.md) | The outbox relay emits the producer span | Accepted |
 | [0058](./0058-allocation-events-carry-the-reservation-bins-and-containers.md) | OrderAllocated/OrderPartiallyAllocated lines carry the reservation's bins and containers | Accepted |
+| [0059](./0059-fleet-observability-standard-v2.md) | Fleet observability standard v2 | Accepted |

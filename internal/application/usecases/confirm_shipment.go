@@ -190,8 +190,8 @@ func (uc *ConfirmShipment) publishOrderLevel(ctx context.Context, o *order.Order
 	}
 }
 
-func (uc *ConfirmShipment) log(_ context.Context, msg string, args ...any) {
+func (uc *ConfirmShipment) log(ctx context.Context, msg string, args ...any) {
 	if uc.Logger != nil {
-		uc.Logger.Warn(msg, sanitizeArgs(args)...)
+		uc.Logger.WarnContext(ctx, msg, sanitizeArgs(args)...)
 	}
 }

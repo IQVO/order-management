@@ -11,6 +11,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/claudioed/order-management/internal/application/errdesc"
+
 	kafkago "github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
@@ -120,13 +122,13 @@ func (c *AnalyticsConsumer) Run(ctx context.Context) error {
 			}
 			return err
 		}
-		if err := c.Handle(ctx, msg); err != nil {
+		if msgCtx, err := c.consume(ctx, msg); err != nil {
 			if errors.Is(err, cloudevents.ErrNotCloudEvent) {
-				c.Logger.WarnContext(ctx, "skipping non-CloudEvents analytics message",
+				c.Logger.WarnContext(msgCtx, "skipping non-CloudEvents analytics message",
 					logKeyTopic, sanitizeLog(msg.Topic), logKeyPartition, msg.Partition, logKeyOffset, msg.Offset, logKeyError, sanitizeErr(err))
 				continue
 			}
-			c.Logger.ErrorContext(ctx, "analytics message handling failed", logKeyError, sanitizeErr(err))
+			c.Logger.ErrorContext(msgCtx, "analytics message handling failed", logKeyError, sanitizeErr(err))
 		}
 	}
 }
@@ -141,6 +143,13 @@ func (c *AnalyticsConsumer) Close() error {
 // exported separately from Run so the propagation can be tested without a live
 // broker.
 func (c *AnalyticsConsumer) Handle(ctx context.Context, msg kafkago.Message) error {
+	_, err := c.consume(ctx, msg)
+	return err
+}
+
+// consume is Handle returning the span's context too, so Run's log line
+// about a failed message carries that span's trace_id and span_id.
+func (c *AnalyticsConsumer) consume(ctx context.Context, msg kafkago.Message) (context.Context, error) {
 	ctx = otel.GetTextMapPropagator().Extract(ctx, headerCarrier{headers: &msg.Headers})
 
 	ctx, span := otel.Tracer(tracerName).Start(ctx,
@@ -155,11 +164,11 @@ func (c *AnalyticsConsumer) Handle(ctx context.Context, msg kafkago.Message) err
 	defer span.End()
 
 	if err := c.HandleMessage(ctx, msg.Value); err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return err
+		span.RecordError(errors.New(errdesc.Safe(err)))
+		span.SetStatus(codes.Error, errdesc.Safe(err))
+		return ctx, err
 	}
-	return nil
+	return ctx, nil
 }
 
 // HandleMessage decodes raw as a CloudEvents 1.0 event and applies the
@@ -193,7 +202,7 @@ func (c *AnalyticsConsumer) HandleMessage(ctx context.Context, raw []byte) error
 	}
 
 	var data analyticsData
-	if err := e.DataAs(&data); err != nil {
+	if err := cloudevents.DataAs(e, &data); err != nil {
 		return fmt.Errorf("analytics: decode data: %w", err)
 	}
 

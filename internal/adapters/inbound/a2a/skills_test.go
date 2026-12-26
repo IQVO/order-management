@@ -448,6 +448,28 @@ func TestSkillSpanCarriesTheSkillAttribute(t *testing.T) {
 	}
 }
 
+// A failed skill records its error on the span, and a skill id the agent
+// does not advertise never becomes part of the span name.
+func TestSkillSpanRecordsErrorsWithBoundedName(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)))
+	t.Cleanup(func() { otel.SetTracerProvider(previous) })
+
+	newWire(t, newHarness(t).deps).skill(t, "caller_chosen_id", nil)
+
+	for _, s := range rec.Ended() {
+		if s.Name() != "a2a.skill unknown" {
+			continue
+		}
+		if len(s.Events()) == 0 || s.Events()[0].Name != "exception" {
+			t.Errorf("events = %v, want the recorded error", s.Events())
+		}
+		return
+	}
+	t.Fatal("no \"a2a.skill unknown\" span recorded")
+}
+
 func TestAggregatePromiseHealth(t *testing.T) {
 	bucket1 := time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)
 	bucket2 := time.Date(2026, 9, 14, 11, 0, 0, 0, time.UTC)

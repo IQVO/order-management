@@ -2,6 +2,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
+
+	"github.com/claudioed/order-management/internal/application/errdesc"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.opentelemetry.io/otel"
@@ -121,7 +124,8 @@ func addTool[In, Out any](
 
 		out, err := handle(ctx, in)
 		if err != nil {
-			span.SetStatus(codes.Error, err.Error())
+			span.RecordError(errors.New(errdesc.Safe(err)))
+			span.SetStatus(codes.Error, errdesc.Safe(err))
 			return nil, zero, err
 		}
 		return nil, out, nil

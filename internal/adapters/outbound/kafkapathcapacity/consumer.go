@@ -52,6 +52,7 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 
 	"github.com/claudioed/order-management/internal/adapters/kafka/cloudevents"
+	"github.com/claudioed/order-management/internal/adapters/kafka/consumespan"
 	"github.com/claudioed/order-management/internal/domain/shared"
 )
 
@@ -313,6 +314,9 @@ func (c *Consumer) Remaining(pathID shared.PathId, _ string, cutoffAt time.Time)
 	return entry.remainingUnits, true
 }
 
+// tracerName scopes the consume spans this adapter emits.
+const tracerName = "github.com/claudioed/order-management/internal/adapters/outbound/kafkapathcapacity"
+
 // Run consumes Topic until ctx is cancelled or the reader returns a
 // fatal error. A handling error is logged and the loop continues, so one
 // malformed message cannot wedge this consumer.
@@ -325,14 +329,17 @@ func (c *Consumer) Run(ctx context.Context) error {
 			}
 			return err
 		}
-		if err := c.handle(msg); err != nil {
+		msgCtx, err := consumespan.Process(ctx, tracerName, msg, c.Ready(), func(_ context.Context) error {
+			return c.handle(msg)
+		})
+		if err != nil {
 			if errors.Is(err, cloudevents.ErrNotCloudEvent) {
 				// Not a CloudEvents 1.0 event (e.g. the retired flat
 				// envelope): skip past it, never parse another shape.
-				c.Logger.WarnContext(ctx, "skipping non-CloudEvents message",
+				c.Logger.WarnContext(msgCtx, "skipping non-CloudEvents message",
 					"topic", msg.Topic, "offset", msg.Offset, "partition", msg.Partition, "error", sanitizeErr(err))
 			} else {
-				c.Logger.ErrorContext(ctx, "path capacity message handling failed",
+				c.Logger.ErrorContext(msgCtx, "path capacity message handling failed",
 					"topic", msg.Topic, "offset", msg.Offset, "partition", msg.Partition, "error", sanitizeErr(err))
 			}
 		}
@@ -376,7 +383,7 @@ func (c *Consumer) handle(msg kafkago.Message) error {
 	switch e.Type() {
 	case ceTypeChanged:
 		var data capacityData
-		if err := e.DataAs(&data); err != nil {
+		if err := cloudevents.DataAs(e, &data); err != nil {
 			return fmt.Errorf("kafkapathcapacity: unmarshal %s data: %w", e.Type(), err)
 		}
 		if data.PathId == "" {

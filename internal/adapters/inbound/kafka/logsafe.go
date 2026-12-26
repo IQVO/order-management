@@ -4,6 +4,8 @@ import (
 	"log/slog"
 	"reflect"
 	"strings"
+
+	"github.com/claudioed/order-management/internal/application/errdesc"
 )
 
 // Event-derived values (CloudEvent ids, types, subjects, payload fields, decode
@@ -20,7 +22,7 @@ func sanitizeErr(err error) string {
 	if err == nil {
 		return ""
 	}
-	return sanitizeLog(err.Error())
+	return sanitizeLog(errdesc.Safe(err))
 }
 
 // sanitizeArgs returns slog key/value args with every string-kinded value, every

@@ -3,8 +3,11 @@ package kafka
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/claudioed/order-management/internal/application/errdesc"
 
 	"github.com/google/uuid"
 	kafkago "github.com/segmentio/kafka-go"
@@ -342,8 +345,8 @@ func (p *AnalyticsPublisher) write(ctx context.Context, eventType, key string, p
 
 	msg := kafkago.Message{Key: []byte(key), Value: payload, Headers: headers}
 	if err := p.Writer.WriteMessages(ctx, msg); err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		span.RecordError(errors.New(errdesc.Safe(err)))
+		span.SetStatus(codes.Error, errdesc.Safe(err))
 		return fmt.Errorf("kafka: publish %s analytics event: %w", eventType, err)
 	}
 	return nil
