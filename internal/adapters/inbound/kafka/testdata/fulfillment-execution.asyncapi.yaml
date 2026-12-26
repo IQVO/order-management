@@ -61,7 +61,8 @@ channels:
         PackageDiverted, WeightDiscrepancyDetected, TransferPicked, TransferDispatched and TransferArrived
         CloudEvents this bounded context publishes — plus the pick-batching WorkBatchFormed,
         WorkBatchCompleted and WorkBatchAbandoned (ADR 0063, published only with PICK_BATCH_MODE on)
-        and TaskTransportExhausted (ADR 0067, published only with MATERIAL_FLOW_CONTROL_MODE=http).
+        and TaskTransportExhausted (ADR 0067, published only with MATERIAL_FLOW_CONTROL_MODE=http),
+        and TaskLeaseReleased (ADR 0076, published only with EQUIPMENT_REQUIREMENTS=on).
       tags:
       - name: fulfillment-execution
       message:
@@ -80,6 +81,7 @@ channels:
         - $ref: '#/components/messages/WorkBatchCompleted'
         - $ref: '#/components/messages/WorkBatchAbandoned'
         - $ref: '#/components/messages/TaskTransportExhausted'
+        - $ref: '#/components/messages/TaskLeaseReleased'
   warehouse.fulfillment.analytics:
     description: Internal analytics stream (ADR-0012), keyed by aggregate id; read by this service's own
       analytics projector.
@@ -105,6 +107,7 @@ channels:
         - $ref: '#/components/messages/AnalyticsWorkBatchCompleted'
         - $ref: '#/components/messages/AnalyticsWorkBatchAbandoned'
         - $ref: '#/components/messages/AnalyticsTaskTransportExhausted'
+        - $ref: '#/components/messages/AnalyticsTaskLeaseReleased'
   warehouse.work-planning.events:
     description: wes-work-planning's integration topic; this service consumes WorkReleased from it (consumer
       group `WORK_RELEASED_CONSUMER_GROUP`, default `fulfillment-execution`).
@@ -583,8 +586,8 @@ components:
       summary: A task entered or re-entered the open-task pool and is claimable.
       description: 'Raised in the same transaction as the state change, through the transactional outbox
         (ADR-0020), whenever a task ENTERS the pool (released from WorkReleased, or created through
-        the API) or RE-ENTERS it (the lease-expiry sweep returned a claimed task to Pending, with a
-        new `available_at`). Never raised on an idempotent replay or a rejected command. Published
+        the API) or RE-ENTERS it (the lease-expiry sweep, or the lease release of ADR-0076, returned a
+        claimed task to Pending, with a new `available_at`). Never raised on an idempotent replay or a rejected command. Published
         on `warehouse.fulfillment.events`, keyed by task id. Consumed by task-interleaving (its local
         copy of the open-task pool). A task whose location this service cannot determine is NOT announced
         (the consumer rejects an event without `site_id` and `from_location`): RELOCATE and REPLENISH
@@ -3735,9 +3738,10 @@ components:
       title: WorkBatchAbandoned
       summary: Every member left the walk without completing (ADR 0063).
       description: Raised when the last still-open member detaches — its lease expired and the
-        task returned to the pool through the existing sweep — in the same transaction that
+        task returned to the pool through the existing sweep, or its lease was released because
+        the equipment it needs went away from the station (ADR 0076) — in the same transaction that
         flips the batch to ABANDONED. The tasks themselves are NOT lost — each detaches through
-        the ordinary lease-expiry path and stays claimable. Published on
+        the same path as a lease expiry and stays claimable. Published on
         `warehouse.fulfillment.events`, keyed (and `subject`-ed) by batch id. Published only
         with PICK_BATCH_MODE on.
       contentType: application/cloudevents+json
@@ -4468,6 +4472,83 @@ components:
             reason: DESTINATION_UNREACHABLE
             detail: not retryable
             exhausted_at: '2026-11-20T08:10:00Z'
+    TaskLeaseReleased:
+      x-no-consumer-reason: "pending: no context acts on this fact yet; exception-management is the intended consumer once it handles equipment stalls, and until then it reaches this service's analytics projector only."
+      name: TaskLeaseReleased
+      title: TaskLeaseReleased
+      summary: A leased task went back to the pool because the equipment it needs went away from the station.
+      description: "Raised in the same transaction as the release and the equipment copy write, through the transactional outbox (ADR-0020): the lease the station held on a task is gone because the equipment the task needs is no longer held there (`EQUIPMENT_UNAVAILABLE`: the unit left service; `EQUIPMENT_SIGNED_OFF`: the person signed off). The task is Pending again and a TaskAvailable follows; the person learns from `409 task-not-claimed` on the next renew or complete. Published once per release on `warehouse.fulfillment.events` and `warehouse.fulfillment.analytics`, keyed by task id, only with `EQUIPMENT_REQUIREMENTS=on` (ADR 0076)."
+      contentType: application/cloudevents+json
+      tags:
+      - name: task
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wes.fulfillment-execution.task.TaskLeaseReleased
+            source:
+              type: string
+              const: /warehouse/fulfillment-execution
+            dataschema:
+              type: string
+              const: urn:warehouse:fulfillment-execution:events:TaskLeaseReleased:v1
+            data:
+              type: object
+              required:
+              - task_id
+              - task_type
+              - station_id
+              - reason
+              - released_at
+              properties:
+                task_id:
+                  type: string
+                  description: The released task (also the Kafka key and CloudEvents subject).
+                task_type:
+                  type: string
+                  description: The task's process path (PICK, REPLENISH, ...).
+                station_id:
+                  type: string
+                  description: The station that held the lease.
+                reason:
+                  type: string
+                  enum:
+                  - EQUIPMENT_UNAVAILABLE
+                  - EQUIPMENT_SIGNED_OFF
+                  description: Why the lease was released.
+                released_at:
+                  type: string
+                  format: date-time
+      examples:
+      - name: taskLeaseReleased
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+          traceparent: 00-8812c36621d214139a08949823716b93-14ddf02dbd8913ba-01
+        payload:
+          specversion: "1.0"
+          id: 6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a6d
+          source: /warehouse/fulfillment-execution
+          type: com.warehouse.wes.fulfillment-execution.task.TaskLeaseReleased
+          subject: t1
+          time: '2026-11-20T08:10:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:fulfillment-execution:events:TaskLeaseReleased:v1
+          data:
+            task_id: t1
+            task_type: REPLENISH
+            station_id: station-03
+            reason: EQUIPMENT_UNAVAILABLE
+            released_at: '2026-11-20T08:10:00Z'
     AnalyticsTaskTransportExhausted:
       name: AnalyticsTaskTransportExhausted
       title: TaskTransportExhausted
@@ -4557,6 +4638,83 @@ components:
             reason: DESTINATION_UNREACHABLE
             detail: not retryable
             exhausted_at: '2026-11-20T08:10:00Z'
+    AnalyticsTaskLeaseReleased:
+      name: AnalyticsTaskLeaseReleased
+      title: TaskLeaseReleased
+      summary: A leased task went back to the pool because the equipment it needs went away from the station.
+      description: "A leased task was returned to the pool because the unit that gave the station its equipment left service, or the person at the station signed off (ADR 0076). Published on the internal `warehouse.fulfillment.analytics` topic (the same event as on the integration topic, same CloudEvents `type`) and consumed only by this service's own analytics projector."
+      contentType: application/cloudevents+json
+      tags:
+      - name: task
+      - name: analytics
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wes.fulfillment-execution.task.TaskLeaseReleased
+            source:
+              type: string
+              const: /warehouse/fulfillment-execution
+            dataschema:
+              type: string
+              const: urn:warehouse:fulfillment-execution:analytics:TaskLeaseReleased:v1
+            data:
+              type: object
+              required:
+              - task_id
+              - task_type
+              - station_id
+              - reason
+              - released_at
+              properties:
+                task_id:
+                  type: string
+                  description: The released task (also the Kafka key and CloudEvents subject).
+                task_type:
+                  type: string
+                  description: The task's process path (PICK, REPLENISH, ...).
+                station_id:
+                  type: string
+                  description: The station that held the lease.
+                reason:
+                  type: string
+                  enum:
+                  - EQUIPMENT_UNAVAILABLE
+                  - EQUIPMENT_SIGNED_OFF
+                  description: Why the lease was released.
+                released_at:
+                  type: string
+                  format: date-time
+      examples:
+      - name: analyticsTaskLeaseReleased
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+          traceparent: 00-8812c36621d214139a08949823716b93-14ddf02dbd8913ba-01
+        payload:
+          specversion: "1.0"
+          id: 6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a6d
+          source: /warehouse/fulfillment-execution
+          type: com.warehouse.wes.fulfillment-execution.task.TaskLeaseReleased
+          subject: t1
+          time: '2026-11-20T08:10:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:fulfillment-execution:analytics:TaskLeaseReleased:v1
+          data:
+            task_id: t1
+            task_type: REPLENISH
+            station_id: station-03
+            reason: EQUIPMENT_UNAVAILABLE
+            released_at: '2026-11-20T08:10:00Z'
   schemas:
     TransferFactData:
       type: object
