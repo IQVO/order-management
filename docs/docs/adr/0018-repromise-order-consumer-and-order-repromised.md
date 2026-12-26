@@ -249,6 +249,14 @@ fulfillment-execution someday adds — is silently skipped, mirroring
 labor-performance's own consumer's convention on this exact topic),
 parses `order_ref` via `ParseWorkUnitID`, and drives `RepromiseOrder.Execute`.
 
+`TaskLeaseReleased` (fulfillment-execution ADR 0076: a leased task went back
+to the pool because the equipment it needs left the station) is documented on
+this same topic by the producer's pinned spec and is deliberately ignored:
+it names a task and a station, not an order line, and nothing in the promise
+math acts on it. A pinned-contract test decodes the producer's own example
+through the real decoder and handler and expects the skip (no error, no
+repromise).
+
 **Consumer group**: `order-management-repromise`, a fixed, shared
 constant — deliberately NOT a per-process-unique group. This distinction
 matters and is easy to get backwards: this repo's OTHER three Kafka

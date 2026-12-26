@@ -10,6 +10,11 @@ package kafka
 // contracts/pinned.json; the pinned-contracts CI job fails when the copy
 // drifts from IQVO/fulfillment-execution@develop).
 //
+// Provenance: the copy is a byte copy of fulfillment-execution's develop spec
+// at 490ae7e (TaskLeaseReleased added to both topics). That message is on the
+// channel this consumer reads and is deliberately ignored — see
+// consumer_contract_fulfillment_ignored_test.go.
+//
 // Golden fixtures are the producer spec's OWN examples. Their order_ref
 // values ("wu-8a1f", a bare work-unit id; "order-88421", a bare order id)
 // are not WorkUnitId-shaped "{order}-line-{n}" references, so the
