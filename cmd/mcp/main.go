@@ -34,6 +34,7 @@ import (
 	"github.com/claudioed/order-management/internal/adapters/outbound/postgres"
 	"github.com/claudioed/order-management/internal/adapters/outbound/telemetry"
 	"github.com/claudioed/order-management/internal/analytics/report"
+	"github.com/claudioed/order-management/internal/application/errdesc"
 	"github.com/claudioed/order-management/internal/application/ports"
 	"github.com/claudioed/order-management/internal/application/usecases"
 	"github.com/claudioed/order-management/internal/bootretry"
@@ -53,7 +54,7 @@ func main() {
 func run() error {
 	serviceName := getenv("OTEL_SERVICE_NAME", "order-management-mcp")
 
-	logger := slog.New(telemetry.WithTraceContext(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel(getenv("LOG_LEVEL", "info"))})))
+	logger := slog.New(telemetry.WithTraceContext(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel(getenv("LOG_LEVEL", "info")), ReplaceAttr: errdesc.ReplaceAttr})))
 	slog.SetDefault(logger)
 
 	// ADR 0055: DATABASE_URL is validated BEFORE telemetry, the listener
