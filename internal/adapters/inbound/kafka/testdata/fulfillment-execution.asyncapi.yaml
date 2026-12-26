@@ -916,6 +916,67 @@ components:
                     Optional actual SLAM weigh-check measurement in grams (ADR-0061),
                     the same unit discipline as WeightDiscrepancyDetected.actual_g.
                     Omitted when not recorded.
+                lines:
+                  type: array
+                  minItems: 1
+                  description: >-
+                    Optional content of the package, one entry per SKU (ADR-0077). Own
+                    container: the case's units per pack. Carton: the number of times the
+                    pack station's scan list names the SKU. Omitted when unknown.
+                  items:
+                    type: object
+                    required:
+                    - sku
+                    - quantity
+                    properties:
+                      sku:
+                        type: string
+                        minLength: 1
+                        description: Stock keeping unit.
+                      quantity:
+                        type: integer
+                        minimum: 1
+                        description: Eaches of the SKU in the package.
+                container:
+                  type: object
+                  description: >-
+                    Optional own container the package ships in (ADR-0056, ADR-0077): the
+                    case's dimensions and weight as copied at seal time. Omitted for an
+                    ordinary carton.
+                  required:
+                  - source
+                  - gtin
+                  - length_mm
+                  - width_mm
+                  - height_mm
+                  - weight_g
+                  properties:
+                    source:
+                      type: string
+                      enum:
+                      - CASE
+                      description: What the own container is.
+                    gtin:
+                      type: string
+                      description: GTIN of the case.
+                    length_mm:
+                      type: integer
+                      minimum: 1
+                      description: Length in millimetres.
+                    width_mm:
+                      type: integer
+                      minimum: 1
+                      description: Width in millimetres.
+                    height_mm:
+                      type: integer
+                      minimum: 1
+                      description: Height in millimetres.
+                    weight_g:
+                      type: integer
+                      minimum: 1
+                      description: >-
+                        Declared weight of the case in grams (not the measured
+                        data.weight_g).
       examples:
       - name: packageManifested
         headers:
@@ -973,6 +1034,33 @@ components:
             source_order_id: order-88422
             cpt: '2026-09-30T18:00:00Z'
             weight_g: 980
+      - name: packageManifestedCaseContents
+        summary: An own-container (one full case) package with its lines and the case's dimensions.
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+          traceparent: 00-8812c36621d214139a08949823716b93-14ddf02dbd8913ba-01
+        payload:
+          specversion: "1.0"
+          id: 6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b
+          source: /warehouse/fulfillment-execution
+          type: com.warehouse.wes.fulfillment-execution.package.PackageManifested
+          subject: pkg-1031
+          time: '2026-09-30T15:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:fulfillment-execution:events:PackageManifested:v1
+          data:
+            package_id: pkg-1031
+            order_ref: order-88422
+            lines:
+            - sku: sku-1
+              quantity: 12
+            container:
+              source: CASE
+              gtin: '10012345678902'
+              length_mm: 400
+              width_mm: 300
+              height_mm: 200
+              weight_g: 6500
     PackageDiverted:
       name: PackageDiverted
       title: PackageDiverted
