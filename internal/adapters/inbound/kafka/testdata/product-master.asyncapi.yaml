@@ -2,7 +2,7 @@ asyncapi: 2.6.0
 
 info:
   title: product-master Domain Events
-  version: "1.1.0"
+  version: "1.2.0"
   contact:
     name: product-master maintainers
     url: https://github.com/IQVO/product-master
@@ -15,7 +15,7 @@ info:
     physical profile and the packaging hierarchy with GS1 GTINs (ADR 0001,
     ADR 0002, ADR 0011).
 
-    **Published.** The `Product` aggregate raises eight events, published to
+    **Published.** The `Product` aggregate raises nine events, published to
     `warehouse.product-master.events` through a **transactional outbox**: the
     product row and its already-encoded events are written in ONE database
     transaction and a relay drains them to Kafka (at-least-once; the CloudEvents
@@ -34,6 +34,13 @@ info:
     one `version` apart). An end-dated level is kept: resolve a GTIN of an
     in-flight ASN from your local copy, which must keep retired levels.
     Dates and timestamps are RFC 3339 UTC.
+
+    **Stacking (ADR 0019).** `ProductStackingDeclared` carries how an active
+    `INNER` or `CASE` level may be placed and how much it may carry. It is
+    additive and integration-only. It applies to the level's active GTIN:
+    drop it when that level receives `ProductPackLevelRetired`. A level with
+    no declaration has none of these events; consumers apply their own
+    conservative default.
 
     **Local copies, not lookups.** Sibling contexts (inventory-storage,
     order-management, wes-work-planning, fulfillment-execution) keep a local
@@ -106,6 +113,7 @@ channels:
           - $ref: "#/components/messages/ProductPackLevelDeclared"
           - $ref: "#/components/messages/ProductPackLevelRetired"
           - $ref: "#/components/messages/ProductPackLevelMeasured"
+          - $ref: "#/components/messages/ProductStackingDeclared"
 
   warehouse.product-master.analytics:
     description: |
@@ -412,6 +420,41 @@ components:
               device_id: "CUBISCAN-03"
               version: 5
 
+    ProductStackingDeclared:
+      x-no-consumer-reason: "New fact (ADR 0019); outbound-shipping is the intended consumer (EP-17)"
+      name: ProductStackingDeclared
+      title: Product stacking declared
+      summary: Stackability and orientation of an INNER or CASE pack level were set or changed.
+      description: |
+        `type` = `com.warehouse.wms.product-master.product.ProductStackingDeclared`;
+        subject and key = the SKU. Full-state replacement for `(sku, level)`
+        (ADR 0019). It belongs to the level's active definition: a
+        `ProductPackLevelRetired` for the level ends it (also when the reason
+        is `superseded`).
+      contentType: application/cloudevents+json
+      tags:
+        - name: product
+      payload:
+        $ref: "#/components/schemas/ProductStackingDeclaredEvent"
+      examples:
+        - name: uprightCase
+          summary: A case of SKU-1 stays upright and carries 20 kg.
+          payload:
+            specversion: "1.0"
+            id: "c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f"
+            source: "/warehouse/product-master"
+            type: "com.warehouse.wms.product-master.product.ProductStackingDeclared"
+            subject: "SKU-1"
+            time: "2026-10-06T21:05:00Z"
+            datacontenttype: "application/json"
+            dataschema: "urn:warehouse:product-master:events:ProductStackingDeclared:v1"
+            data:
+              sku: "SKU-1"
+              level: "CASE"
+              orientation: "UPRIGHT"
+              max_load_on_top_g: 20000
+              version: 6
+
     ProductRegisteredAnalytics:
       name: ProductRegistered
       title: Product registered (analytics)
@@ -709,6 +752,29 @@ components:
                 gtin: { $ref: "#/components/schemas/Gtin" }
                 effective_to: { type: string, format: date-time }
                 reason: { type: string, minLength: 1, maxLength: 200 }
+                version: { type: integer, minimum: 1 }
+
+    ProductStackingDeclaredEvent:
+      allOf:
+        - $ref: "#/components/schemas/CloudEventEnvelope"
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [sku, level, orientation, max_load_on_top_g, version]
+              properties:
+                sku: { type: string }
+                level:
+                  type: string
+                  enum: [INNER, CASE]
+                orientation:
+                  type: string
+                  enum: [ANY, UPRIGHT]
+                max_load_on_top_g:
+                  type: integer
+                  minimum: 0
+                  maximum: 100000000
+                  description: Weight the pack may carry, in grams. 0 means nothing on top.
                 version: { type: integer, minimum: 1 }
 
     ProductPackLevelMeasuredEvent:
