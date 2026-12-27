@@ -62,8 +62,8 @@ channels:
         CloudEvents this bounded context publishes — plus the pick-batching WorkBatchFormed,
         WorkBatchCompleted and WorkBatchAbandoned (ADR 0063, published only with PICK_BATCH_MODE on)
         and TaskTransportExhausted (ADR 0067, published only with MATERIAL_FLOW_CONTROL_MODE=http),
-        and TaskLeaseReleased (ADR 0076, published only with EQUIPMENT_REQUIREMENTS=on),
-        and PickShortReported (ADR 0080).
+        and TaskLeaseReleased (ADR 0076) and TaskWaitingForEquipment (ADR 0079), both published only with
+        EQUIPMENT_REQUIREMENTS=on, and PickShortReported (ADR 0080).
       tags:
       - name: fulfillment-execution
       message:
@@ -84,6 +84,7 @@ channels:
         - $ref: '#/components/messages/TaskTransportExhausted'
         - $ref: '#/components/messages/TaskLeaseReleased'
         - $ref: '#/components/messages/PickShortReported'
+        - $ref: '#/components/messages/TaskWaitingForEquipment'
   warehouse.fulfillment.analytics:
     description: Internal analytics stream (ADR-0012), keyed by aggregate id; read by this service's own
       analytics projector.
@@ -110,6 +111,7 @@ channels:
         - $ref: '#/components/messages/AnalyticsWorkBatchAbandoned'
         - $ref: '#/components/messages/AnalyticsTaskTransportExhausted'
         - $ref: '#/components/messages/AnalyticsTaskLeaseReleased'
+        - $ref: '#/components/messages/AnalyticsTaskWaitingForEquipment'
   warehouse.work-planning.events:
     description: wes-work-planning's integration topic; this service consumes WorkReleased from it (consumer
       group `WORK_RELEASED_CONSUMER_GROUP`, default `fulfillment-execution`).
@@ -4639,6 +4641,176 @@ components:
             station_id: station-03
             reason: EQUIPMENT_UNAVAILABLE
             released_at: '2026-11-20T08:10:00Z'
+    AnalyticsTaskWaitingForEquipment:
+      name: AnalyticsTaskWaitingForEquipment
+      title: TaskWaitingForEquipment
+      summary: A Pending task needs equipment that nobody at its site can provide.
+      description: "A Pending task needs equipment that no usable active session at its site can provide, and has been seen so for at least the grace period (ADR 0079). Published on the internal `warehouse.fulfillment.analytics` topic (the same event as on the integration topic, same CloudEvents `type`) and consumed only by this service's own analytics projector."
+      contentType: application/cloudevents+json
+      tags:
+      - name: task
+      - name: analytics
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wes.fulfillment-execution.task.TaskWaitingForEquipment
+            source:
+              type: string
+              const: /warehouse/fulfillment-execution
+            dataschema:
+              type: string
+              const: urn:warehouse:fulfillment-execution:analytics:TaskWaitingForEquipment:v1
+            data:
+              type: object
+              required:
+              - task_id
+              - task_type
+              - site_id
+              - missing_capabilities
+              - reported_at
+              properties:
+                task_id:
+                  type: string
+                  description: The waiting task (also the Kafka key and CloudEvents subject).
+                task_type:
+                  type: string
+                  description: The task's process path (PICK, REPLENISH, ...).
+                site_id:
+                  type: string
+                  description: The site the task's work takes place at (the site the equipment is looked for at).
+                missing_capabilities:
+                  type: array
+                  minItems: 1
+                  description: The equipment needs no usable active session at the site holds, sorted (`access:LIFT_HIGH`, `hu:pallet`, `equip:reach-truck`).
+                  items:
+                    type: string
+                cpt:
+                  type: string
+                  format: date-time
+                  description: The task's committed pick time; omitted when the task has none.
+                reported_at:
+                  type: string
+                  format: date-time
+                  description: When the sweep reported the wait.
+      examples:
+      - name: analyticsTaskWaitingForEquipment
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+          traceparent: 00-8812c36621d214139a08949823716b93-14ddf02dbd8913ba-01
+        payload:
+          specversion: "1.0"
+          id: 7a2d3b4c-5e6f-4a70-9b8c-0d1e2f3a4b5c
+          source: /warehouse/fulfillment-execution
+          type: com.warehouse.wes.fulfillment-execution.task.TaskWaitingForEquipment
+          subject: t1
+          time: '2026-11-20T08:10:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:fulfillment-execution:analytics:TaskWaitingForEquipment:v1
+          data:
+            task_id: t1
+            task_type: REPLENISH
+            site_id: WH1
+            missing_capabilities:
+            - access:LIFT_HIGH
+            - hu:pallet
+            cpt: '2026-11-20T09:00:00Z'
+            reported_at: '2026-11-20T08:10:00Z'
+    TaskWaitingForEquipment:
+      x-no-consumer-reason: "pending: no context acts on this fact yet; exception-management is the intended consumer once it handles equipment stalls, and until then it reaches this service's analytics projector only."
+      name: TaskWaitingForEquipment
+      title: TaskWaitingForEquipment
+      summary: A Pending task needs equipment that nobody at its site can provide.
+      description: "Raised once per wait episode by the equipment wait sweep (`POST /equipment-wait-sweeps`, ADR 0079), in the same transaction that records the report, through the transactional outbox (ADR-0020): a Pending task needs equipment (`access:`, `hu:`, `equip:` capabilities) that no usable active session at its site can provide, and the sweep has seen it so for at least the grace period. `missing_capabilities` is the task's equipment needs minus the union of the capabilities of every usable active session at the site. The episode ends when the task is claimed, released or its lease expires; the next wait is a new episode. The union can hide a case where no single station holds every need; the CPT miss still re-fires. Published once per episode on `warehouse.fulfillment.events` and `warehouse.fulfillment.analytics`, keyed by task id, only with `EQUIPMENT_REQUIREMENTS=on` (ADR 0079)."
+      contentType: application/cloudevents+json
+      tags:
+      - name: task
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wes.fulfillment-execution.task.TaskWaitingForEquipment
+            source:
+              type: string
+              const: /warehouse/fulfillment-execution
+            dataschema:
+              type: string
+              const: urn:warehouse:fulfillment-execution:events:TaskWaitingForEquipment:v1
+            data:
+              type: object
+              required:
+              - task_id
+              - task_type
+              - site_id
+              - missing_capabilities
+              - reported_at
+              properties:
+                task_id:
+                  type: string
+                  description: The waiting task (also the Kafka key and CloudEvents subject).
+                task_type:
+                  type: string
+                  description: The task's process path (PICK, REPLENISH, ...).
+                site_id:
+                  type: string
+                  description: The site the task's work takes place at (the site the equipment is looked for at).
+                missing_capabilities:
+                  type: array
+                  minItems: 1
+                  description: The equipment needs no usable active session at the site holds, sorted (`access:LIFT_HIGH`, `hu:pallet`, `equip:reach-truck`).
+                  items:
+                    type: string
+                cpt:
+                  type: string
+                  format: date-time
+                  description: The task's committed pick time; omitted when the task has none.
+                reported_at:
+                  type: string
+                  format: date-time
+                  description: When the sweep reported the wait.
+      examples:
+      - name: taskWaitingForEquipment
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+          traceparent: 00-8812c36621d214139a08949823716b93-14ddf02dbd8913ba-01
+        payload:
+          specversion: "1.0"
+          id: 7a2d3b4c-5e6f-4a70-9b8c-0d1e2f3a4b5c
+          source: /warehouse/fulfillment-execution
+          type: com.warehouse.wes.fulfillment-execution.task.TaskWaitingForEquipment
+          subject: t1
+          time: '2026-11-20T08:10:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:fulfillment-execution:events:TaskWaitingForEquipment:v1
+          data:
+            task_id: t1
+            task_type: REPLENISH
+            site_id: WH1
+            missing_capabilities:
+            - access:LIFT_HIGH
+            - hu:pallet
+            cpt: '2026-11-20T09:00:00Z'
+            reported_at: '2026-11-20T08:10:00Z'
     PickShortReported:
       x-no-consumer-reason: "pending: inventory-storage will consume it to raise a count task; no consumer yet."
       name: PickShortReported
