@@ -1006,9 +1006,11 @@ components:
       description: >-
         CONSUMED from `warehouse.fulfillment.events`, read-only mirror of the
         producer's contract (only the members this service reads are
-        described). The event names no work unit: the single Released pick
-        unit with reference `order_ref` and line `line_no` ends Shorted
-        (ADR-0062). No match, or more than one, is a logged, processed skip.
+        described). The unit named by `work_unit_id` ends Shorted (ADR-0062).
+        When it is absent or names no unit this context planned, the single
+        Released pick unit with reference `order_ref` and line `line_no` does.
+        A named unit that is not a Released pick, or no or more than one
+        match, is a logged, processed skip.
       contentType: application/cloudevents+json
       tags:
         - name: work-planning
@@ -1033,6 +1035,7 @@ components:
               picked_quantity: 1
               order_ref: order-77213
               line_no: 1
+              work_unit_id: order-77213-line-1
 
     OrderAllocated:
       name: OrderAllocated
@@ -2618,6 +2621,9 @@ components:
                 task_id:
                   type: string
                   description: The shorted task; read for logging only.
+                work_unit_id:
+                  type: string
+                  description: OPTIONAL. The shorted work unit; matched before the order line.
                 order_ref:
                   type: string
                   description: OPTIONAL. The order; matched against the work unit's reference.
