@@ -62,7 +62,8 @@ channels:
         CloudEvents this bounded context publishes — plus the pick-batching WorkBatchFormed,
         WorkBatchCompleted and WorkBatchAbandoned (ADR 0063, published only with PICK_BATCH_MODE on)
         and TaskTransportExhausted (ADR 0067, published only with MATERIAL_FLOW_CONTROL_MODE=http),
-        and TaskLeaseReleased (ADR 0076, published only with EQUIPMENT_REQUIREMENTS=on).
+        and TaskLeaseReleased (ADR 0076, published only with EQUIPMENT_REQUIREMENTS=on),
+        and PickShortReported (ADR 0080).
       tags:
       - name: fulfillment-execution
       message:
@@ -82,6 +83,7 @@ channels:
         - $ref: '#/components/messages/WorkBatchAbandoned'
         - $ref: '#/components/messages/TaskTransportExhausted'
         - $ref: '#/components/messages/TaskLeaseReleased'
+        - $ref: '#/components/messages/PickShortReported'
   warehouse.fulfillment.analytics:
     description: Internal analytics stream (ADR-0012), keyed by aggregate id; read by this service's own
       analytics projector.
@@ -4637,6 +4639,103 @@ components:
             station_id: station-03
             reason: EQUIPMENT_UNAVAILABLE
             released_at: '2026-11-20T08:10:00Z'
+    PickShortReported:
+      x-no-consumer-reason: "pending: inventory-storage will consume it to raise a count task; no consumer yet."
+      name: PickShortReported
+      title: PickShortReported
+      summary: A PICK task could not be picked in full; the task ended SHORTED.
+      description: "Raised through the transactional outbox (ADR-0020) by POST /tasks/{id}/pick-shortages (ADR-0080), instead of TaskCompleted. Published on `warehouse.fulfillment.events`, keyed by task id. It names no station and no worker."
+      contentType: application/cloudevents+json
+      tags:
+      - name: task
+      headers:
+        $ref: '#/components/schemas/KafkaHeaders'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          required:
+          - type
+          - source
+          - dataschema
+          - data
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wes.fulfillment-execution.task.PickShortReported
+            source:
+              type: string
+              const: /warehouse/fulfillment-execution
+            dataschema:
+              type: string
+              const: urn:warehouse:fulfillment-execution:events:PickShortReported:v1
+            data:
+              type: object
+              required:
+              - task_id
+              - sku
+              - bin
+              - reason
+              - picked_quantity
+              properties:
+                task_id:
+                  type: string
+                  description: The shorted task (also the Kafka key and CloudEvents subject).
+                sku:
+                  type: string
+                  description: The SKU the pick asked for.
+                bin:
+                  type: string
+                  description: The bin picked from.
+                reason:
+                  type: string
+                  enum:
+                  - NOT_FOUND
+                  - INSUFFICIENT
+                  - DAMAGED
+                  description: Why the pick was short.
+                picked_quantity:
+                  type: integer
+                  minimum: 0
+                  description: Eaches actually picked.
+                requested_quantity:
+                  type: integer
+                  minimum: 1
+                  description: Eaches the pick plan asked for; omitted without a plan.
+                order_ref:
+                  type: string
+                  description: The upstream order; omitted when unknown.
+                line_no:
+                  type: integer
+                  minimum: 1
+                  description: The 1-based order line; omitted when unknown.
+                site_id:
+                  type: string
+                  description: The site the pick was worked at; omitted when unknown.
+      examples:
+      - name: pickShortReported
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+          traceparent: 00-8812c36621d214139a08949823716b93-14ddf02dbd8913ba-01
+        payload:
+          specversion: "1.0"
+          id: 6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a80
+          source: /warehouse/fulfillment-execution
+          type: com.warehouse.wes.fulfillment-execution.task.PickShortReported
+          subject: t1
+          time: '2026-12-26T08:10:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:fulfillment-execution:events:PickShortReported:v1
+          data:
+            task_id: t1
+            sku: SKU-1
+            bin: WH1-PCK-A01-01-01-A
+            reason: INSUFFICIENT
+            picked_quantity: 4
+            requested_quantity: 6
+            order_ref: order-42
+            line_no: 1
+            site_id: WH1
     AnalyticsTaskTransportExhausted:
       name: AnalyticsTaskTransportExhausted
       title: TaskTransportExhausted

@@ -204,7 +204,7 @@ channels:
       on `id`.
     subscribe:
       operationId: receiveWarehousePlanningEvents
-      summary: Receive CapacityPlan, ProcessCapacity, WorkloadForecast and LabourPlan events.
+      summary: Receive CapacityPlan, ProcessCapacity, WorkloadForecast, LabourPlan and shift projection events.
       description: |
         Subscribe to this service's event stream. Route on the full `type`:
         `com.warehouse.wes.warehouse-planning.capacityplan.<EventName>` for
@@ -232,6 +232,9 @@ channels:
           - $ref: "#/components/messages/WorkloadForecastReceived"
           - $ref: "#/components/messages/LabourPlanCommitted"
           - $ref: "#/components/messages/LabourPlanDriftDetected"
+          - $ref: "#/components/messages/PathProjectionUpdated"
+          - $ref: "#/components/messages/CutoffAtRisk"
+          - $ref: "#/components/messages/CutoffRiskCleared"
 
   warehouse.warehouse-planning.analytics:
     description: |
@@ -276,6 +279,8 @@ channels:
       consumes it with its own consumer group (env `LABOR_CAPACITY_CONSUMER_GROUP`).
       Only `ShiftPlanCommitted` is acted on; every other `type`, a message that is not
       CloudEvents 1.0, or an unusable payload is skipped (WARN) and its offset committed. A
+      second, optional consumer (env `PATH_HEADCOUNT_CONSUMER_GROUP`, ADR 0031) acts only on
+      `PathHeadcountSampled` and dead-letters unusable messages. A
       transient failure is retried up to 5 attempts, then the message is published to
       `warehouse.workforce.events.dlq` (raw bytes plus `x-dlq-*` headers).
     publish:
@@ -288,7 +293,24 @@ channels:
       tags:
         - name: consumed
       message:
-        $ref: "#/components/messages/ShiftPlanCommitted"
+        oneOf:
+          - $ref: "#/components/messages/ShiftPlanCommitted"
+          - $ref: "#/components/messages/PathHeadcountSampled"
+
+  warehouse.work-planning.events:
+    description: |
+      wes-work-planning's integration topic. Consumed only when `PATH_BACKLOG_CONSUMER_GROUP` is set
+      (ADR 0031). Only `PathBacklogObserved` is acted on; every other `type` is ignored. An unusable
+      message is published to `warehouse.work-planning.events.dlq`.
+    publish:
+      operationId: consumePathBacklogEvents
+      summary: Consume wes-work-planning's PathBacklogObserved.
+      description: |
+        A full snapshot of one (site, path), applied only when its version is greater than the stored one.
+      tags:
+        - name: consumed
+      message:
+        $ref: "#/components/messages/PathBacklogObserved"
 
   warehouse.facility.events:
     description: |
@@ -1177,6 +1199,179 @@ components:
               planned_heads: 15
               committed_heads: 12
               drift_heads: -3
+
+    PathProjectionUpdated:
+      x-no-consumer-reason: "pending: intended consumer workforce-management (move recommendations) is not built yet"
+      name: PathProjectionUpdated
+      title: Path projection updated
+      summary: Projection of one path at one instant.
+      description: |
+        Full snapshot (ADR 0031); apply only a greater `version`. Key and subject `<site_id>/<path_id>`. Counts only.
+      contentType: application/cloudevents+json
+      tags:
+        - name: shift-projection
+        - name: warehouse-planning
+      payload:
+        $ref: "#/components/schemas/PathProjectionUpdatedEvent"
+      examples:
+        - name: example
+          summary: Projection of one path at one instant.
+          payload:
+            specversion: "1.0"
+            id: "7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            source: "/warehouse/warehouse-planning"
+            type: "com.warehouse.wes.warehouse-planning.shiftprojection.PathProjectionUpdated"
+            subject: "SIM1/PICK"
+            time: "2026-12-26T12:00:00Z"
+            datacontenttype: "application/json"
+            dataschema: "urn:warehouse:warehouse-planning:events:PathProjectionUpdated:v1"
+            data:
+              site_id: "SIM1"
+              path_id: "PICK"
+              state: "AT_RISK"
+              working_heads: 2
+              required_heads: 4
+              installed_stations: 6
+              backlog_units: 120
+              earliest_at_risk_cutoff: "2026-12-26T13:00:00Z"
+              rate: 40
+              rate_source: "observed"
+              evaluated_at: "2026-12-26T12:00:00Z"
+              version: 3
+
+    CutoffAtRisk:
+      x-no-consumer-reason: "pending: intended consumer workforce-management (move recommendations) is not built yet"
+      name: CutoffAtRisk
+      title: Cutoff at risk
+      summary: A cutoff of a path is projected to be missed.
+      description: |
+        Raised once per latched (site, path, cutoff) (ADR 0031).
+      contentType: application/cloudevents+json
+      tags:
+        - name: shift-projection
+        - name: warehouse-planning
+      payload:
+        $ref: "#/components/schemas/CutoffAtRiskEvent"
+      examples:
+        - name: example
+          summary: A cutoff of a path is projected to be missed.
+          payload:
+            specversion: "1.0"
+            id: "7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            source: "/warehouse/warehouse-planning"
+            type: "com.warehouse.wes.warehouse-planning.shiftprojection.CutoffAtRisk"
+            subject: "SIM1/PICK"
+            time: "2026-12-26T12:00:00Z"
+            datacontenttype: "application/json"
+            dataschema: "urn:warehouse:warehouse-planning:events:CutoffAtRisk:v1"
+            data:
+              site_id: "SIM1"
+              path_id: "PICK"
+              cutoff_at: "2026-12-26T13:00:00Z"
+              backlog_units: 120
+              working_heads: 2
+              required_heads: 4
+              projected_completion_at: "2026-12-26T13:30:00Z"
+              evaluated_at: "2026-12-26T12:00:00Z"
+
+    CutoffRiskCleared:
+      x-no-consumer-reason: "pending: intended consumer workforce-management (move recommendations) is not built yet"
+      name: CutoffRiskCleared
+      title: Cutoff risk cleared
+      summary: The alert of one cutoff ended.
+      description: |
+        Raised when a latched cutoff clears (ADR 0031).
+      contentType: application/cloudevents+json
+      tags:
+        - name: shift-projection
+        - name: warehouse-planning
+      payload:
+        $ref: "#/components/schemas/CutoffRiskClearedEvent"
+      examples:
+        - name: example
+          summary: The alert of one cutoff ended.
+          payload:
+            specversion: "1.0"
+            id: "7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            source: "/warehouse/warehouse-planning"
+            type: "com.warehouse.wes.warehouse-planning.shiftprojection.CutoffRiskCleared"
+            subject: "SIM1/PICK"
+            time: "2026-12-26T12:00:00Z"
+            datacontenttype: "application/json"
+            dataschema: "urn:warehouse:warehouse-planning:events:CutoffRiskCleared:v1"
+            data:
+              site_id: "SIM1"
+              path_id: "PICK"
+              cutoff_at: "2026-12-26T13:00:00Z"
+              evaluated_at: "2026-12-26T12:00:00Z"
+
+    PathBacklogObserved:
+      name: PathBacklogObserved
+      title: Path backlog observed
+      summary: Open work of one path by cutoff.
+      description: |
+        wes-work-planning ADR 0060.
+      contentType: application/cloudevents+json
+      tags:
+        - name: consumed
+        - name: warehouse-planning
+      payload:
+        $ref: "#/components/schemas/PathBacklogObservedEvent"
+      examples:
+        - name: example
+          summary: Open work of one path by cutoff.
+          payload:
+            specversion: "1.0"
+            id: "7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            source: "/warehouse/wes-work-planning"
+            type: "com.warehouse.wes.work-planning.workpool.PathBacklogObserved"
+            subject: "SIM1/PICK"
+            time: "2026-12-26T12:00:00Z"
+            datacontenttype: "application/json"
+            dataschema: "urn:warehouse:wes-work-planning:events:PathBacklogObserved:v1"
+            data:
+              site_id: "SIM1"
+              path_id: "PICK"
+              observed_at: "2026-12-26T12:00:00Z"
+              version: 7
+              window_seconds: 1800
+              completed_units: 40
+              buckets:
+                - cutoff_at: "2026-12-26T13:00:00Z"
+                  pending_units: 100
+                  released_units: 20
+
+    PathHeadcountSampled:
+      name: PathHeadcountSampled
+      title: Path head count sampled
+      summary: Heads on one path now, as counts.
+      description: |
+        workforce-management ADR 0049. Carries no associate id.
+      contentType: application/cloudevents+json
+      tags:
+        - name: consumed
+        - name: warehouse-planning
+      payload:
+        $ref: "#/components/schemas/PathHeadcountSampledEvent"
+      examples:
+        - name: example
+          summary: Heads on one path now, as counts.
+          payload:
+            specversion: "1.0"
+            id: "7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            source: "/warehouse/workforce-management"
+            type: "com.warehouse.wes.workforce-management.assignment.PathHeadcountSampled"
+            subject: "SIM1/PICK"
+            time: "2026-12-26T12:00:00Z"
+            datacontenttype: "application/json"
+            dataschema: "urn:warehouse:workforce-management:events:PathHeadcountSampled:v1"
+            data:
+              site_code: "SIM1"
+              path_id: "PICK"
+              working_heads: 2
+              on_break_heads: 0
+              observed_at: "2026-12-26T12:00:00Z"
+              version: 9
 
     WorkloadForecastReceivedAnalytics:
       x-no-consumer-reason: "analytics twin: this service's own projector acknowledges it unprojected (ADR 0023)"
@@ -2735,6 +2930,180 @@ components:
           type: integer
           description: committed_heads - planned_heads; never 0 (a zero drift raises nothing).
           example: -3
+    PathProjectionUpdatedData:
+      type: object
+      required: [site_id, path_id, state, backlog_units, evaluated_at, version]
+      properties:
+        site_id:
+          type: string
+        path_id:
+          type: string
+        state:
+          type: string
+        working_heads:
+          type: integer
+        required_heads:
+          type: integer
+        installed_stations:
+          type: integer
+        backlog_units:
+          type: integer
+        earliest_at_risk_cutoff:
+          type: string
+          format: date-time
+        rate:
+          type: number
+        rate_source:
+          type: string
+        evaluated_at:
+          type: string
+          format: date-time
+        version:
+          type: integer
+    PathProjectionUpdatedEvent:
+      description: CloudEvents 1.0 envelope of PathProjectionUpdated.
+      allOf:
+        - $ref: "#/components/schemas/CloudEventEnvelope"
+        - type: object
+          properties:
+            type:
+              const: "com.warehouse.wes.warehouse-planning.shiftprojection.PathProjectionUpdated"
+            dataschema:
+              const: "urn:warehouse:warehouse-planning:events:PathProjectionUpdated:v1"
+            data:
+              $ref: "#/components/schemas/PathProjectionUpdatedData"
+    CutoffAtRiskData:
+      type: object
+      required: [site_id, path_id, cutoff_at, backlog_units, working_heads, evaluated_at]
+      properties:
+        site_id:
+          type: string
+        path_id:
+          type: string
+        cutoff_at:
+          type: string
+          format: date-time
+        backlog_units:
+          type: integer
+        working_heads:
+          type: integer
+        required_heads:
+          type: integer
+        projected_completion_at:
+          type: string
+          format: date-time
+        evaluated_at:
+          type: string
+          format: date-time
+    CutoffAtRiskEvent:
+      description: CloudEvents 1.0 envelope of CutoffAtRisk.
+      allOf:
+        - $ref: "#/components/schemas/CloudEventEnvelope"
+        - type: object
+          properties:
+            type:
+              const: "com.warehouse.wes.warehouse-planning.shiftprojection.CutoffAtRisk"
+            dataschema:
+              const: "urn:warehouse:warehouse-planning:events:CutoffAtRisk:v1"
+            data:
+              $ref: "#/components/schemas/CutoffAtRiskData"
+    CutoffRiskClearedData:
+      type: object
+      required: [site_id, path_id, cutoff_at, evaluated_at]
+      properties:
+        site_id:
+          type: string
+        path_id:
+          type: string
+        cutoff_at:
+          type: string
+          format: date-time
+        evaluated_at:
+          type: string
+          format: date-time
+    CutoffRiskClearedEvent:
+      description: CloudEvents 1.0 envelope of CutoffRiskCleared.
+      allOf:
+        - $ref: "#/components/schemas/CloudEventEnvelope"
+        - type: object
+          properties:
+            type:
+              const: "com.warehouse.wes.warehouse-planning.shiftprojection.CutoffRiskCleared"
+            dataschema:
+              const: "urn:warehouse:warehouse-planning:events:CutoffRiskCleared:v1"
+            data:
+              $ref: "#/components/schemas/CutoffRiskClearedData"
+    PathBacklogObservedData:
+      type: object
+      required: [site_id, path_id, observed_at, version, window_seconds, completed_units, buckets]
+      properties:
+        site_id:
+          type: string
+        path_id:
+          type: string
+        observed_at:
+          type: string
+          format: date-time
+        version:
+          type: integer
+        window_seconds:
+          type: integer
+        completed_units:
+          type: integer
+        buckets:
+          type: array
+          items:
+            type: object
+            required: [cutoff_at, pending_units, released_units]
+            properties:
+              cutoff_at:
+                type: string
+                format: date-time
+              pending_units:
+                type: integer
+              released_units:
+                type: integer
+    PathBacklogObservedEvent:
+      description: CloudEvents 1.0 envelope of PathBacklogObserved.
+      allOf:
+        - $ref: "#/components/schemas/CloudEventEnvelope"
+        - type: object
+          properties:
+            type:
+              const: "com.warehouse.wes.work-planning.workpool.PathBacklogObserved"
+            dataschema:
+              const: "urn:warehouse:wes-work-planning:events:PathBacklogObserved:v1"
+            data:
+              $ref: "#/components/schemas/PathBacklogObservedData"
+    PathHeadcountSampledData:
+      type: object
+      required: [site_code, path_id, working_heads, on_break_heads, observed_at, version]
+      properties:
+        site_code:
+          type: string
+        path_id:
+          type: string
+        working_heads:
+          type: integer
+        on_break_heads:
+          type: integer
+        observed_at:
+          type: string
+          format: date-time
+        version:
+          type: integer
+    PathHeadcountSampledEvent:
+      description: CloudEvents 1.0 envelope of PathHeadcountSampled.
+      allOf:
+        - $ref: "#/components/schemas/CloudEventEnvelope"
+        - type: object
+          properties:
+            type:
+              const: "com.warehouse.wes.workforce-management.assignment.PathHeadcountSampled"
+            dataschema:
+              const: "urn:warehouse:workforce-management:events:PathHeadcountSampled:v1"
+            data:
+              $ref: "#/components/schemas/PathHeadcountSampledData"
     WorkloadForecastReceivedEvent:
       description: CloudEvents 1.0 envelope of WorkloadForecastReceived.
       allOf:

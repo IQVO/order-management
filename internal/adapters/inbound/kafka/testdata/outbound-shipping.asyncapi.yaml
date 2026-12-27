@@ -15,7 +15,7 @@ info:
     physical departure, and the bill of lading (ADR 0001, ADR 0002, ADR
     0005).
 
-    **Published.** Three aggregates raise thirteen events, published to
+    **Published.** Four aggregates raise fourteen events, published to
     `warehouse.outbound-shipping.events` through a **transactional outbox**:
     the aggregate row and its already-encoded events are written in ONE
     database transaction and a relay drains them to Kafka (at-least-once; the
@@ -46,7 +46,7 @@ info:
     header `content-type: application/cloudevents+json; charset=UTF-8`.
     `type` = `com.warehouse.wms.outbound-shipping.<entity>.<EventName>`
     where `<entity>` is the raising aggregate lowercase with no separators:
-    `outboundload`, `shippingpackage`, `billoflading`. Kafka key = aggregate
+    `outboundload`, `shippingpackage`, `billoflading`, `despatchadvice`. Kafka key = aggregate
     id. Dispatch on the full `type`, ignore unknown types, dedupe on `id`.
 
 servers:
@@ -67,6 +67,8 @@ tags:
     description: Events raised by the ShippingPackage aggregate.
   - name: billoflading
     description: Events raised by the BillOfLading aggregate.
+  - name: despatchadvice
+    description: Events raised by the DespatchAdvice aggregate.
   - name: consumed
     description: Events produced by sibling contexts that this service consumes (ADR 0003, ADR 0005).
   - name: analytics
@@ -109,6 +111,7 @@ channels:
           - $ref: '#/components/messages/PackageMissedLoad'
           - $ref: '#/components/messages/BillOfLadingIssued'
           - $ref: '#/components/messages/BillOfLadingVoided'
+          - $ref: '#/components/messages/DespatchAdviceIssued'
 
   warehouse.outbound-shipping.analytics:
     description: |
@@ -146,6 +149,7 @@ channels:
           - $ref: '#/components/messages/PackageMissedLoad'
           - $ref: '#/components/messages/BillOfLadingIssued'
           - $ref: '#/components/messages/BillOfLadingVoided'
+          - $ref: '#/components/messages/DespatchAdviceIssued'
 
   warehouse.fulfillment.events:
     description: |
@@ -791,6 +795,50 @@ components:
               reason: reprint-for-carrier
               voided_at: '2026-11-06T16:30:00Z'
               version: 2
+
+    DespatchAdviceIssued:
+      x-no-consumer-reason: "pending: the receiver-facing transmission (X12 856 / DESADV) is out of scope (ADR 0019); no context consumes it yet."
+      name: DespatchAdviceIssued
+      title: Despatch advice issued
+      summary: What left for one receiver on one load, shipment to shipping unit to line.
+      description: |
+        `type` =
+        `com.warehouse.wms.outbound-shipping.despatchadvice.DespatchAdviceIssued`;
+        subject and key = `<load_id>:<receiver_gln>`. One per load and receiver
+        whose profile requires it, published after the departure once every
+        shipped unit has an SSCC and lines. Short-shipped and unloaded
+        packages are never listed.
+      contentType: application/cloudevents+json
+      tags:
+        - name: despatchadvice
+      payload:
+        $ref: '#/components/schemas/DespatchAdviceIssuedEvent'
+      examples:
+        - name: issued
+          summary: One carton of two units for one receiver.
+          payload:
+            specversion: '1.0'
+            id: 3f1d2c3b-4a5e-4b7c-8d9e-0a1b2c3d4e0f
+            source: /warehouse/outbound-shipping
+            type: com.warehouse.wms.outbound-shipping.despatchadvice.DespatchAdviceIssued
+            subject: load-7f3a:4012345000009
+            time: '2026-11-06T16:02:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:outbound-shipping:events:DespatchAdviceIssued:v1
+            data:
+              load_id: load-7f3a
+              site_id: SITE-1
+              receiver_gln: '4012345000009'
+              trailer_id: trl-91
+              departed_at: '2026-11-06T16:01:30Z'
+              shipping_units:
+                - sscc: '140123450000000013'
+                  package_id: pkg-1029
+                  source_order_id: ord-7
+                  lines:
+                    - sku: sku-1
+                      quantity: 2
+              version: 1
 
     PackageManifested:
       name: PackageManifested
@@ -1531,6 +1579,45 @@ components:
                 voided_at: {type: string, format: date-time}
                 version: {type: integer, minimum: 1}
 
+    DespatchAdviceIssuedEvent:
+      allOf:
+        - $ref: '#/components/schemas/CloudEventEnvelope'
+        - type: object
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wms.outbound-shipping.despatchadvice.DespatchAdviceIssued
+            dataschema:
+              type: string
+              const: urn:warehouse:outbound-shipping:events:DespatchAdviceIssued:v1
+            data:
+              type: object
+              required: [load_id, site_id, receiver_gln, trailer_id, departed_at, shipping_units, version]
+              properties:
+                load_id: {type: string}
+                site_id: {type: string}
+                receiver_gln: {type: string}
+                trailer_id: {type: string}
+                departed_at: {type: string, format: date-time}
+                shipping_units:
+                  type: array
+                  items:
+                    type: object
+                    required: [sscc, package_id, source_order_id, lines]
+                    properties:
+                      sscc: {type: string}
+                      package_id: {type: string}
+                      source_order_id: {type: string}
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          required: [sku, quantity]
+                          properties:
+                            sku: {type: string}
+                            quantity: {type: integer, minimum: 1}
+                version: {type: integer, minimum: 1}
+
     PackageManifestedEvent:
       type: object
       required: [specversion, id, source, type, datacontenttype, data]
@@ -1565,6 +1652,25 @@ components:
             weight_g:
               type: number
               description: Additive (ADR 0003); actual SLAM weight in grams.
+            lines:
+              type: array
+              description: Additive (ADR 0019); the package's SKU quantities, omitted when unknown.
+              items:
+                type: object
+                required: [sku, quantity]
+                properties:
+                  sku: {type: string}
+                  quantity: {type: integer, minimum: 1}
+            container:
+              type: object
+              description: Additive (ADR 0019); the own container, omitted for cartons.
+              properties:
+                source: {type: string}
+                gtin: {type: string}
+                length_mm: {type: integer}
+                width_mm: {type: integer}
+                height_mm: {type: integer}
+                weight_g: {type: number}
 
     PackageDivertedEvent:
       type: object

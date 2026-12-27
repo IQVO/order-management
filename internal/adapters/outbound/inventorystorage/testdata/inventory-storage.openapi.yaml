@@ -73,6 +73,11 @@ tags:
       bin than the records say. An overage is a claim awaiting a decision,
       never usable stock; APPROVE books it as a stock unit, REJECT books
       nothing.
+  - name: CountTasks
+    description: >
+      The count programme (ADR 0063): which bin to count, and the per-site
+      policy that says which triggers are on. A count task never changes the
+      ledger; the cycle count of the bin does.
   - name: HeldStock
     description: >
       Stock held out of usable quantity: the Damaged lines of an inbound
@@ -3572,6 +3577,279 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /count-policies/{siteId}:
+    put:
+      operationId: setCountPolicy
+      summary: Set the count policy of a site
+      description: >-
+        Stores the site's count policy (ADR 0063), replacing the previous one. Every automatic trigger is off unless this body turns it on, and turning one on is refused while COUNT_SHORTFALL_MODE is `unit`.
+      tags: [CountTasks]
+      parameters:
+        - $ref: "#/components/parameters/CountSiteId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CountPolicy"
+            example:
+              lowAfterPickThreshold: 2
+              overageRecount: true
+      responses:
+        "200":
+          description: The stored policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountPolicy"
+        "400":
+          description: Malformed body or empty site.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: An automatic trigger while shortfalls are booked per unit (count-shortfall-mode-unit).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: A setting out of range (invalid-count-policy).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    get:
+      operationId: getCountPolicy
+      summary: Read the count policy of a site
+      description: >-
+        The stored policy (ADR 0063). A site without one raises no task automatically.
+      tags: [CountTasks]
+      parameters:
+        - $ref: "#/components/parameters/CountSiteId"
+      responses:
+        "200":
+          description: The policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountPolicy"
+        "404":
+          description: The site has no policy (count-policy-not-found).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /count-tasks:
+    get:
+      operationId: listCountTasks
+      summary: List count tasks
+      description: >-
+        The bins the count programme asks to have counted (ADR 0063), oldest first (ties by id), keyset-paginated. No task carries an expected quantity. Side-effect-free.
+      tags: [CountTasks]
+      parameters:
+        - name: siteId
+          in: query
+          required: false
+          description: Only the tasks of this site.
+          schema:
+            type: string
+        - name: binId
+          in: query
+          required: false
+          description: Only the tasks of this bin.
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          description: Only tasks in this state.
+          schema:
+            type: string
+            enum: [OPEN, COMPLETED]
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of count tasks (possibly none).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountTaskPage"
+        "400":
+          description: An invalid filter, limit or cursor, or an undeclared query parameter.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      operationId: raiseCountTask
+      summary: Ask for a count of one bin
+      description: >-
+        Raises a MANUAL count task (ADR 0063) and emits CountTaskRaised. A bin has at most one OPEN task: when it already has one, that task is answered with 200 and nothing is raised. The cycle count of the bin completes the task.
+      tags: [CountTasks]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RaiseCountTask"
+            example:
+              binId: WH1-STOR-AMB-A01-01-01-A
+      responses:
+        "201":
+          description: The new task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountTask"
+              example:
+                id: ct-0f6a2d5e-8a41-4a0c-9d7e-1b2c3d4e5f60
+                siteId: WH1
+                binId: WH1-STOR-AMB-A01-01-01-A
+                reason: MANUAL
+                dueAt: "2026-12-27T09:00:00Z"
+                blind: true
+                state: OPEN
+                raisedAt: "2026-12-26T09:00:00Z"
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+        "200":
+          description: The bin's already open task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountTask"
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+        "400":
+          description: Malformed body, empty bin or the Idempotency-Key header absent.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such bin (bin-not-found).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`bin-site-unknown`, `idempotency-key-reused` or `concurrent-modification`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /count-tasks/{id}:
+    get:
+      operationId: getCountTask
+      summary: Read one count task
+      description: >-
+        One count task, open or completed with its outcome. Side-effect-free.
+      tags: [CountTasks]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The count task's id (`ct-<uuid>`).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountTask"
+              example:
+                id: ct-0f6a2d5e-8a41-4a0c-9d7e-1b2c3d4e5f60
+                siteId: WH1
+                binId: WH1-STOR-AMB-A01-01-01-A
+                reason: MANUAL
+                dueAt: "2026-12-27T09:00:00Z"
+                blind: true
+                state: OPEN
+                raisedAt: "2026-12-26T09:00:00Z"
+        "404":
+          description: No such task (count-task-not-found).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /count-observations:
+    post:
+      operationId: recordCountObservations
+      summary: Compare observed bin quantities with the ledger
+      description: >-
+        Compares each bin-wide observed quantity with the located quantity of the bin and answers only the differences (ADR 0063). It never adjusts stock. A task is raised for a difference only when the site policy has `observationRecount`.
+      tags: [CountTasks]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CountObservations"
+            example:
+              observations:
+                - binId: WH1-STOR-AMB-A01-01-01-A
+                  observedQuantity: 9
+      responses:
+        "200":
+          description: The differences (empty when everything matched).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountObservationResult"
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+        "400":
+          description: Malformed body, empty bin or the Idempotency-Key header absent.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: An observed bin does not exist (bin-not-found).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`idempotency-key-reused`, or `concurrent-modification`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: An empty or oversized batch, a missing or negative quantity (invalid-count-observation, negative-quantity).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /reports/flow-accuracy:
     get:
       operationId: getFlowAccuracyReport
@@ -3821,6 +4099,14 @@ components:
       schema:
         type: string
         example: hu-3f6c1b0e-7a52-4d11-8c3e-0a9d5b7e2f64
+    CountSiteId:
+      name: siteId
+      in: path
+      required: true
+      description: The warehouse site.
+      schema:
+        type: string
+        example: WH1
     CountOverageId:
       name: id
       in: path
@@ -4725,6 +5011,149 @@ components:
           minimum: 1
           description: The receipt line whose booking bounds the container.
           example: 1
+
+    CountPolicy:
+      type: object
+      description: One site's count settings (ADR 0063). The defaults turn every automatic trigger off.
+      properties:
+        siteId:
+          type: string
+          readOnly: true
+          description: Named by the path.
+        lowAfterPickThreshold:
+          nullable: true
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+          description: Raise a task when a pick leaves a bin's level of one SKU at or below this; absent is off.
+        overageRecount:
+          nullable: true
+          type: boolean
+          default: false
+        observationRecount:
+          nullable: true
+          type: boolean
+          default: false
+        cadenceIntervalHours:
+          nullable: true
+          type: integer
+          minimum: 0
+          maximum: 8760
+          default: 0
+          description: Raise a task for an occupied bin not counted for this long; 0 is off.
+        dueWithinMinutes:
+          nullable: true
+          type: integer
+          minimum: 1
+          maximum: 43200
+          default: 1440
+        blind:
+          nullable: true
+          type: boolean
+          default: true
+          description: Do not show the counter an expected quantity.
+
+    CountTask:
+      type: object
+      required: [id, siteId, binId, reason, dueAt, blind, state, raisedAt]
+      properties:
+        id:
+          type: string
+        siteId:
+          type: string
+        binId:
+          type: string
+        sku:
+          type: string
+          description: Absent when the whole bin is to be counted.
+        reason:
+          type: string
+          enum: [MANUAL, LOW_AFTER_PICK, OVERAGE, CADENCE, OBSERVATION]
+        dueAt:
+          type: string
+          format: date-time
+        blind:
+          type: boolean
+        state:
+          type: string
+          enum: [OPEN, COMPLETED]
+        outcome:
+          type: string
+          enum: [MATCH, SHORT, OVER]
+          description: Present once COMPLETED.
+        raisedAt:
+          type: string
+          format: date-time
+        closedAt:
+          type: string
+          format: date-time
+
+    CountTaskPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CountTask"
+        nextCursor:
+          type: string
+          description: Opaque cursor of the next page. Absent on the last page.
+
+    RaiseCountTask:
+      type: object
+      required: [binId]
+      properties:
+        binId:
+          type: string
+          minLength: 1
+        sku:
+          nullable: true
+          type: string
+        dueAt:
+          nullable: true
+          type: string
+          format: date-time
+          description: Default is now plus the policy's dueWithinMinutes.
+        blind:
+          nullable: true
+          type: boolean
+
+    CountObservations:
+      type: object
+      required: [observations]
+      properties:
+        observations:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: object
+            required: [binId, observedQuantity]
+            properties:
+              binId:
+                type: string
+                minLength: 1
+              observedQuantity:
+                type: integer
+                minimum: 0
+                maximum: 2147483647
+
+    CountObservationResult:
+      type: object
+      required: [exceptions]
+      properties:
+        exceptions:
+          type: array
+          items:
+            type: object
+            required: [binId]
+            properties:
+              binId:
+                type: string
+              countTaskId:
+                type: string
+                description: The bin's OPEN count task; absent when it has none.
 
     CountOveragePage:
       type: object
