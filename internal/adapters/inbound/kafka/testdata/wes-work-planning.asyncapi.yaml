@@ -287,7 +287,8 @@ channels:
       fulfillment-execution's integration topic, CONSUMED by this service
       (owned by that bounded context; listed here read-only for orientation).
       Read by the main consumer under `KAFKA_CONSUMER_GROUP` with a
-      `warehouse.fulfillment.events.dlq`. Only TaskCompleted is consumed.
+      `warehouse.fulfillment.events.dlq`. Only TaskCompleted and
+      PickShortReported (ADR-0062) are consumed.
     publish:
       operationId: consumeTaskCompleted
       summary: Close the execution feedback loop by completing the named work unit.
@@ -300,7 +301,9 @@ channels:
         (ADR-0043). Neither is retried or dead-lettered. Any other failure is
         retried and then dead-lettered.
       message:
-        $ref: "#/components/messages/TaskCompleted"
+        oneOf:
+          - $ref: "#/components/messages/TaskCompleted"
+          - $ref: "#/components/messages/PickShortReported"
 
   warehouse.order-management.events:
     description: >-
@@ -936,6 +939,41 @@ components:
               station_id: station-7
               work_unit_id: order-77213-line-1
               task_type: PICK
+
+    PickShortReported:
+      name: PickShortReported
+      title: Pick Short Reported (consumed)
+      summary: A pick could not be executed in full; the work unit's WIP slot is freed.
+      description: >-
+        CONSUMED from `warehouse.fulfillment.events`, read-only mirror of the
+        producer's contract (only the members this service reads are
+        described). The event names no work unit: the single Released pick
+        unit with reference `order_ref` and line `line_no` ends Shorted
+        (ADR-0062). No match, or more than one, is a logged, processed skip.
+      contentType: application/cloudevents+json
+      tags:
+        - name: work-planning
+      payload:
+        $ref: "#/components/schemas/PickShortReportedEvent"
+      examples:
+        - name: pickShortReported
+          payload:
+            specversion: "1.0"
+            id: 6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a80
+            source: /warehouse/fulfillment-execution
+            type: com.warehouse.wes.fulfillment-execution.task.PickShortReported
+            subject: task-1
+            time: "2026-12-26T09:00:00Z"
+            datacontenttype: application/json
+            dataschema: urn:warehouse:fulfillment-execution:events:PickShortReported:v1
+            data:
+              task_id: task-1
+              sku: sku-482910
+              bin: A-01-02
+              reason: INSUFFICIENT
+              picked_quantity: 1
+              order_ref: order-77213
+              line_no: 1
 
     OrderAllocated:
       name: OrderAllocated
@@ -2424,6 +2462,40 @@ components:
                 task_type:
                   type: string
                   description: OPTIONAL. PICK, PACK, SLAM or REBIN; read for logging only.
+
+    PickShortReportedEvent:
+      title: PickShortReported CloudEvent (consumed)
+      description: >-
+        Read-only mirror of fulfillment-execution's PickShortReported; this service consumes it and
+        never publishes it. Only the fields this service decodes are listed.
+      allOf:
+        - $ref: "#/components/schemas/CloudEventBase"
+        - type: object
+          required:
+            - type
+            - dataschema
+            - data
+          properties:
+            type:
+              type: string
+              const: "com.warehouse.wes.fulfillment-execution.task.PickShortReported"
+            dataschema:
+              type: string
+              const: "urn:warehouse:fulfillment-execution:events:PickShortReported:v1"
+            data:
+              type: object
+              required: [task_id]
+              properties:
+                task_id:
+                  type: string
+                  description: The shorted task; read for logging only.
+                order_ref:
+                  type: string
+                  description: OPTIONAL. The order; matched against the work unit's reference.
+                line_no:
+                  type: integer
+                  minimum: 1
+                  description: OPTIONAL. The 1-based order line; matched against the work unit's line.
 
     OrderAllocatedEvent:
       title: OrderAllocated CloudEvent (consumed)
