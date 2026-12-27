@@ -46,7 +46,7 @@ info:
     header `content-type: application/cloudevents+json; charset=UTF-8`.
     `type` = `com.warehouse.wms.outbound-shipping.<entity>.<EventName>`
     where `<entity>` is the raising aggregate lowercase with no separators:
-    `outboundload`, `shippingpackage`, `billoflading`, `despatchadvice`. Kafka key = aggregate
+    `outboundload`, `shippingpackage`, `billoflading`, `despatchadvice`, `palletbuildplan`. Kafka key = aggregate
     id. Dispatch on the full `type`, ignore unknown types, dedupe on `id`.
 
 servers:
@@ -69,6 +69,8 @@ tags:
     description: Events raised by the BillOfLading aggregate.
   - name: despatchadvice
     description: Events raised by the DespatchAdvice aggregate.
+  - name: palletbuildplan
+    description: Events raised by the pallet build plan.
   - name: consumed
     description: Events produced by sibling contexts that this service consumes (ADR 0003, ADR 0005).
   - name: analytics
@@ -112,6 +114,7 @@ channels:
           - $ref: '#/components/messages/BillOfLadingIssued'
           - $ref: '#/components/messages/BillOfLadingVoided'
           - $ref: '#/components/messages/DespatchAdviceIssued'
+          - $ref: '#/components/messages/PalletBuildPlanned'
 
   warehouse.outbound-shipping.analytics:
     description: |
@@ -150,6 +153,7 @@ channels:
           - $ref: '#/components/messages/BillOfLadingIssued'
           - $ref: '#/components/messages/BillOfLadingVoided'
           - $ref: '#/components/messages/DespatchAdviceIssued'
+          - $ref: '#/components/messages/PalletBuildPlanned'
 
   warehouse.fulfillment.events:
     description: |
@@ -283,6 +287,26 @@ channels:
           - $ref: '#/components/messages/TrailerDocked'
           - $ref: '#/components/messages/DoorWorkCompleted'
           - $ref: '#/components/messages/TrailerDeparted'
+
+  warehouse.product-master.events:
+    description: |
+      product-master's integration topic (keyed by SKU). This service consumes
+      only the four facts below, under PRODUCT_CONSUMER_GROUP (not started when
+      unset, ADR 0020). Every other type is ignored.
+    publish:
+      operationId: consumeProductFacts
+      summary: Consume pack levels, stacking and classification.
+      description: |
+        Feeds the local product copy the pallet planner reads; each fact is
+        applied only when its version is newer than the stored one.
+      tags:
+        - name: consumed
+      message:
+        oneOf:
+          - $ref: '#/components/messages/ProductPackLevelDeclared'
+          - $ref: '#/components/messages/ProductPackLevelRetired'
+          - $ref: '#/components/messages/ProductStackingDeclared'
+          - $ref: '#/components/messages/ProductClassified'
 
 components:
   messages:
@@ -839,6 +863,174 @@ components:
                     - sku: sku-1
                       quantity: 2
               version: 1
+
+    PalletBuildPlanned:
+      x-no-consumer-reason: "pending: advisory plan; the floor client screen is out of scope (ADR 0020)."
+      name: PalletBuildPlanned
+      title: Pallet build planned
+      summary: A load's advisory pallet build plan was built.
+      description: |
+        `type` =
+        `com.warehouse.wms.outbound-shipping.palletbuildplan.PalletBuildPlanned`;
+        subject and key = the load id. One per build; `version` orders them.
+        Pallets are in loading order; `package_ids` from the bottom layer up.
+      contentType: application/cloudevents+json
+      tags:
+        - name: palletbuildplan
+      payload:
+        $ref: '#/components/schemas/PalletBuildPlannedEvent'
+      examples:
+        - name: planned
+          summary: One pallet of two cases and one carton left unplaced.
+          payload:
+            specversion: '1.0'
+            id: 6a7b8c9d-0e1f-4a2b-9c3d-4e5f6a7b8c9d
+            source: /warehouse/outbound-shipping
+            type: com.warehouse.wms.outbound-shipping.palletbuildplan.PalletBuildPlanned
+            subject: load-7f3a
+            time: '2026-11-06T13:00:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:outbound-shipping:events:PalletBuildPlanned:v1
+            data:
+              load_id: load-7f3a
+              site_id: SITE-1
+              pallets:
+                - sequence: 1
+                  stop_sequence: 1
+                  height_mm: 300
+                  weight_g: 38000
+                  package_ids: [pkg-1029, pkg-1030]
+              unplaced:
+                - package_id: pkg-1031
+                  reason: NO_DIMENSIONS
+              version: 1
+
+    ProductPackLevelDeclared:
+      name: ProductPackLevelDeclared
+      title: ProductPackLevelDeclared (consumed, pinned)
+      summary: product-master's ProductPackLevelDeclared; feeds the local product copy.
+      description: Producer contract (product-master, `origin/develop`), pinned in contracts/.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      payload:
+        $ref: '#/components/schemas/ProductPackLevelDeclaredEvent'
+      examples:
+      - name: caseOf12
+        summary: SKU-1 declares a case of 12 eaches.
+        payload:
+          specversion: '1.0'
+          id: 3c2b1a09-8f7e-4d6c-9b5a-4a3b2c1d0e9f
+          source: /warehouse/product-master
+          type: com.warehouse.wms.product-master.product.ProductPackLevelDeclared
+          subject: SKU-1
+          time: '2026-10-06T21:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:product-master:events:ProductPackLevelDeclared:v1
+          data:
+            sku: SKU-1
+            level: CASE
+            gtin: '24006381333935'
+            child_gtin: '04006381333931'
+            qty_of_child: 12
+            units_per_pack: 12
+            dims:
+              length_mm: 400
+              width_mm: 300
+              height_mm: 200
+              weight_g: 6500
+            is_orderable: true
+            is_despatch_unit: true
+            effective_from: '2026-10-06T20:00:00Z'
+            version: 3
+    ProductPackLevelRetired:
+      name: ProductPackLevelRetired
+      title: ProductPackLevelRetired (consumed, pinned)
+      summary: product-master's ProductPackLevelRetired; feeds the local product copy.
+      description: Producer contract (product-master, `origin/develop`), pinned in contracts/.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      payload:
+        $ref: '#/components/schemas/ProductPackLevelRetiredEvent'
+      examples:
+      - name: superseded
+        summary: The case GTIN was superseded by a new one.
+        payload:
+          specversion: '1.0'
+          id: 7b6a5948-3726-4150-8f9e-0d1c2b3a4958
+          source: /warehouse/product-master
+          type: com.warehouse.wms.product-master.product.ProductPackLevelRetired
+          subject: SKU-1
+          time: '2026-10-06T21:01:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:product-master:events:ProductPackLevelRetired:v1
+          data:
+            sku: SKU-1
+            level: CASE
+            gtin: '24006381333935'
+            effective_to: '2026-10-06T21:01:00Z'
+            reason: superseded
+            version: 4
+    ProductStackingDeclared:
+      name: ProductStackingDeclared
+      title: ProductStackingDeclared (consumed, pinned)
+      summary: product-master's ProductStackingDeclared; feeds the local product copy.
+      description: Producer contract (product-master, `origin/develop`), pinned in contracts/.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      payload:
+        $ref: '#/components/schemas/ProductStackingDeclaredEvent'
+      examples:
+      - name: uprightCase
+        summary: A case of SKU-1 stays upright and carries 20 kg.
+        payload:
+          specversion: '1.0'
+          id: c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f
+          source: /warehouse/product-master
+          type: com.warehouse.wms.product-master.product.ProductStackingDeclared
+          subject: SKU-1
+          time: '2026-10-06T21:05:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:product-master:events:ProductStackingDeclared:v1
+          data:
+            sku: SKU-1
+            level: CASE
+            orientation: UPRIGHT
+            max_load_on_top_g: 20000
+            version: 6
+    ProductClassified:
+      name: ProductClassified
+      title: ProductClassified (consumed, pinned)
+      summary: product-master's ProductClassified; feeds the local product copy.
+      description: Producer contract (product-master, `origin/develop`), pinned in contracts/.
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      payload:
+        $ref: '#/components/schemas/ProductClassifiedEvent'
+      examples:
+      - name: hazmatFrozen
+        summary: SKU-1 classified Hazmat + TemperatureSensitive (Frozen), DOT class 3.
+        payload:
+          specversion: '1.0'
+          id: 0f6d8a2b-3c4e-4d5f-8a9b-7c6d5e4f3a2b
+          source: /warehouse/product-master
+          type: com.warehouse.wms.product-master.product.ProductClassified
+          subject: SKU-1
+          time: '2026-10-06T21:02:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:product-master:events:ProductClassified:v1
+          data:
+            sku: SKU-1
+            handling_tags:
+            - Hazmat
+            - TemperatureSensitive
+            temperature_class: Frozen
+            dot_hazard_class: 3
+            classification_source: native
+            version: 3
 
     PackageManifested:
       name: PackageManifested
@@ -1617,6 +1809,322 @@ components:
                             sku: {type: string}
                             quantity: {type: integer, minimum: 1}
                 version: {type: integer, minimum: 1}
+
+    PalletBuildPlannedEvent:
+      allOf:
+        - $ref: '#/components/schemas/CloudEventEnvelope'
+        - type: object
+          properties:
+            type:
+              type: string
+              const: com.warehouse.wms.outbound-shipping.palletbuildplan.PalletBuildPlanned
+            dataschema:
+              type: string
+              const: urn:warehouse:outbound-shipping:events:PalletBuildPlanned:v1
+            data:
+              type: object
+              required: [load_id, site_id, pallets, unplaced, version]
+              properties:
+                load_id: {type: string}
+                site_id: {type: string}
+                pallets:
+                  type: array
+                  items:
+                    type: object
+                    required: [sequence, stop_sequence, height_mm, weight_g, package_ids]
+                    properties:
+                      sequence: {type: integer, minimum: 1}
+                      stop_sequence: {type: integer, minimum: 1}
+                      height_mm: {type: integer, minimum: 1}
+                      weight_g: {type: integer, minimum: 0}
+                      package_ids: {type: array, items: {type: string}}
+                unplaced:
+                  type: array
+                  items:
+                    type: object
+                    required: [package_id, reason]
+                    properties:
+                      package_id: {type: string}
+                      reason: {type: string, enum: [NO_DIMENSIONS, TOO_LARGE, TOO_HEAVY]}
+                version: {type: integer, minimum: 1}
+
+    ProductPackLevelDeclaredEvent:
+      type: object
+      required: [specversion, id, source, type, datacontenttype, data]
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+          const: /warehouse/product-master
+        subject:
+          type: string
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+        type:
+          type: string
+          const: com.warehouse.wms.product-master.product.ProductPackLevelDeclared
+        dataschema:
+          type: string
+          const: urn:warehouse:product-master:events:ProductPackLevelDeclared:v1
+        data:
+          type: object
+          required:
+          - sku
+          - level
+          - gtin
+          - units_per_pack
+          - is_orderable
+          - is_despatch_unit
+          - effective_from
+          - version
+          properties:
+            sku:
+              type: string
+            level:
+              type: string
+              enum:
+              - EACH
+              - INNER
+              - CASE
+              - PALLET
+            gtin:
+              type: string
+              pattern: ^[0-9]{14}$
+              description: A GTIN, always the 14-digit zero-left-padded string with a valid mod-10
+                check digit.
+            child_gtin:
+              type: string
+              pattern: ^[0-9]{14}$
+              description: A GTIN, always the 14-digit zero-left-padded string with a valid mod-10
+                check digit.
+            qty_of_child:
+              type: integer
+              minimum: 2
+              maximum: 1000000
+              description: Absent for EACH.
+            units_per_pack:
+              type: integer
+              minimum: 1
+              maximum: 1000000
+              description: Direct factor to eaches; 1 for EACH.
+            dims:
+              type: object
+              required:
+              - length_mm
+              - width_mm
+              - height_mm
+              - weight_g
+              properties:
+                length_mm:
+                  type: integer
+                  minimum: 1
+                  maximum: 20000
+                width_mm:
+                  type: integer
+                  minimum: 1
+                  maximum: 20000
+                height_mm:
+                  type: integer
+                  minimum: 1
+                  maximum: 20000
+                weight_g:
+                  type: integer
+                  minimum: 1
+                  maximum: 2000000
+            is_orderable:
+              type: boolean
+            is_despatch_unit:
+              type: boolean
+            effective_from:
+              type: string
+              format: date-time
+            version:
+              type: integer
+              minimum: 1
+    ProductPackLevelRetiredEvent:
+      type: object
+      required: [specversion, id, source, type, datacontenttype, data]
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+          const: /warehouse/product-master
+        subject:
+          type: string
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+        type:
+          type: string
+          const: com.warehouse.wms.product-master.product.ProductPackLevelRetired
+        dataschema:
+          type: string
+          const: urn:warehouse:product-master:events:ProductPackLevelRetired:v1
+        data:
+          type: object
+          required:
+          - sku
+          - level
+          - gtin
+          - effective_to
+          - reason
+          - version
+          properties:
+            sku:
+              type: string
+            level:
+              type: string
+              enum:
+              - EACH
+              - INNER
+              - CASE
+              - PALLET
+            gtin:
+              type: string
+              pattern: ^[0-9]{14}$
+              description: A GTIN, always the 14-digit zero-left-padded string with a valid mod-10
+                check digit.
+            effective_to:
+              type: string
+              format: date-time
+            reason:
+              type: string
+              minLength: 1
+              maxLength: 200
+            version:
+              type: integer
+              minimum: 1
+    ProductStackingDeclaredEvent:
+      type: object
+      required: [specversion, id, source, type, datacontenttype, data]
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+          const: /warehouse/product-master
+        subject:
+          type: string
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+        type:
+          type: string
+          const: com.warehouse.wms.product-master.product.ProductStackingDeclared
+        dataschema:
+          type: string
+          const: urn:warehouse:product-master:events:ProductStackingDeclared:v1
+        data:
+          type: object
+          required:
+          - sku
+          - level
+          - orientation
+          - max_load_on_top_g
+          - version
+          properties:
+            sku:
+              type: string
+            level:
+              type: string
+              enum:
+              - INNER
+              - CASE
+            orientation:
+              type: string
+              enum:
+              - ANY
+              - UPRIGHT
+            max_load_on_top_g:
+              type: integer
+              minimum: 0
+              maximum: 100000000
+              description: Weight the pack may carry, in grams. 0 means nothing on top.
+            version:
+              type: integer
+              minimum: 1
+    ProductClassifiedEvent:
+      type: object
+      required: [specversion, id, source, type, datacontenttype, data]
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+          const: /warehouse/product-master
+        subject:
+          type: string
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+        type:
+          type: string
+          const: com.warehouse.wms.product-master.product.ProductClassified
+        dataschema:
+          type: string
+          const: urn:warehouse:product-master:events:ProductClassified:v1
+        data:
+          type: object
+          required:
+          - sku
+          - handling_tags
+          - classification_source
+          - version
+          properties:
+            sku:
+              type: string
+            handling_tags:
+              type: array
+              minItems: 1
+              items:
+                type: string
+                enum:
+                - Hazmat
+                - Fragile
+                - TemperatureSensitive
+                - Oversized
+                - HighValue
+            temperature_class:
+              type: string
+              enum:
+              - Ambient
+              - Chilled
+              - Frozen
+            dot_hazard_class:
+              type: integer
+              minimum: 1
+              maximum: 9
+            classification_source:
+              type: string
+              enum:
+              - native
+              - legacy-import
+            version:
+              type: integer
+              minimum: 1
 
     PackageManifestedEvent:
       type: object
