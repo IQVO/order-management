@@ -476,9 +476,11 @@ channels:
       inventory-storage's integration topic, CONSUMED by this service (owned
       by that bounded context; listed here read-only for orientation,
       mirroring its own apis/asyncapi.yaml). Key = the reservation id. This
-      service consumes only StockReserved and ReservationRevoked (the
-      integration payloads; both share one identical `data` shape) and
-      ignores every other type on the topic.
+      service consumes StockReserved and ReservationRevoked (the
+      integration payloads; both share one identical `data` shape) and, only
+      with COUNT_MODE=kafka, CountTaskRaised and CountTaskCompleted (ADR-0063,
+      their own consumer group, Kafka key = bin id). Every other type on the
+      topic is ignored.
     publish:
       operationId: consumeInventoryReservationEvents
       summary: Keep the SKU-keyed usable-inventory projection current.
@@ -494,6 +496,8 @@ channels:
         oneOf:
           - $ref: "#/components/messages/StockReserved"
           - $ref: "#/components/messages/ReservationRevoked"
+          - $ref: "#/components/messages/CountTaskRaised"
+          - $ref: "#/components/messages/CountTaskCompleted"
 
   warehouse.material-flow-control.events:
     description: >-
@@ -653,6 +657,61 @@ components:
                   from_slot: WH1-FWD-A01-01-03-A
                   kind: Vacate
 
+    CountTaskRaised:
+      name: CountTaskRaised
+      title: Count Task Raised (consumed)
+      summary: A bin is to be counted.
+      description: >-
+        CONSUMED with COUNT_MODE=kafka: one COUNT work unit per count task (ADR-0063).
+      contentType: application/cloudevents+json
+      tags:
+        - name: work-planning
+      payload:
+        $ref: "#/components/schemas/CountTaskRaisedEvent"
+      examples:
+        - name: countTaskRaised
+          payload:
+            specversion: "1.0"
+            id: 0b7c4a1e-2f3d-4e5a-8b6c-7d8e9f0a1b2c
+            source: /warehouse/inventory-storage
+            type: com.warehouse.wms.inventory-storage.count.CountTaskRaised
+            subject: WH1-STOR-AMB-A01-01-01-A
+            time: "2026-12-26T09:00:00Z"
+            datacontenttype: application/json
+            dataschema: urn:warehouse:inventory-storage:events:CountTaskRaised:v1
+            data:
+              count_task_id: ct-1
+              site_code: WH1
+              bin: WH1-STOR-AMB-A01-01-01-A
+              reason: MANUAL
+              due_at: "2026-12-27T09:00:00Z"
+              blind: true
+    CountTaskCompleted:
+      name: CountTaskCompleted
+      title: Count Task Completed (consumed)
+      summary: A count task was settled.
+      description: >-
+        CONSUMED with COUNT_MODE=kafka: withdraws the task's still-Pending COUNT unit (ADR-0063).
+      contentType: application/cloudevents+json
+      tags:
+        - name: work-planning
+      payload:
+        $ref: "#/components/schemas/CountTaskCompletedEvent"
+      examples:
+        - name: countTaskCompleted
+          payload:
+            specversion: "1.0"
+            id: 0b7c4a1e-2f3d-4e5a-8b6c-7d8e9f0a1b2c
+            source: /warehouse/inventory-storage
+            type: com.warehouse.wms.inventory-storage.count.CountTaskCompleted
+            subject: WH1-STOR-AMB-A01-01-01-A
+            time: "2026-12-26T09:00:00Z"
+            datacontenttype: application/json
+            dataschema: urn:warehouse:inventory-storage:events:CountTaskCompleted:v1
+            data:
+              count_task_id: ct-1
+              bin: WH1-STOR-AMB-A01-01-01-A
+              outcome: MATCH
     StockReserved:
       name: StockReserved
       title: Stock Reserved (consumed)
@@ -2463,6 +2522,76 @@ components:
                   type: string
                   description: OPTIONAL. PICK, PACK, SLAM or REBIN; read for logging only.
 
+    CountTaskRaisedEvent:
+      title: CountTaskRaised CloudEvent (consumed)
+      description: >-
+        Read-only mirror of inventory-storage's CountTaskRaised; only the fields this
+        service decodes are listed.
+      allOf:
+        - $ref: "#/components/schemas/CloudEventBase"
+        - type: object
+          required:
+            - type
+            - dataschema
+            - data
+          properties:
+            type:
+              type: string
+              const: "com.warehouse.wms.inventory-storage.count.CountTaskRaised"
+            dataschema:
+              type: string
+              const: "urn:warehouse:inventory-storage:events:CountTaskRaised:v1"
+            data:
+              type: object
+              required: [count_task_id, site_code, bin, reason, due_at]
+              properties:
+                count_task_id:
+                  type: string
+                  description: The count task; the work unit is count-<count_task_id>.
+                site_code:
+                  type: string
+                  description: The bin's site.
+                bin:
+                  type: string
+                  description: The bin to count.
+                sku:
+                  type: string
+                  description: OPTIONAL. Absent when the whole bin is to be counted.
+                reason:
+                  type: string
+                  description: Why it was raised; passed through.
+                due_at:
+                  type: string
+                  format: date-time
+                  description: Becomes the unit's CPT.
+
+    CountTaskCompletedEvent:
+      title: CountTaskCompleted CloudEvent (consumed)
+      description: >-
+        Read-only mirror of inventory-storage's CountTaskCompleted; only the fields this
+        service decodes are listed.
+      allOf:
+        - $ref: "#/components/schemas/CloudEventBase"
+        - type: object
+          required:
+            - type
+            - dataschema
+            - data
+          properties:
+            type:
+              type: string
+              const: "com.warehouse.wms.inventory-storage.count.CountTaskCompleted"
+            dataschema:
+              type: string
+              const: "urn:warehouse:inventory-storage:events:CountTaskCompleted:v1"
+            data:
+              type: object
+              required: [count_task_id]
+              properties:
+                count_task_id:
+                  type: string
+                  description: The settled count task.
+
     PickShortReportedEvent:
       title: PickShortReported CloudEvent (consumed)
       description: >-
@@ -2924,6 +3053,27 @@ components:
                       type: string
                       description: Slot the stock lands in; absent for Vacate.
                       example: WH1-FWD-A01-01-02-A
+                count:
+                  type: object
+                  description: >-
+                    OPTIONAL (ADR-0063). Present only on a COUNT work unit
+                    (planned from inventory-storage's CountTaskRaised, released
+                    on the `COUNT` path). No expected quantity is carried.
+                  required: [count_task_id, bin, reason]
+                  properties:
+                    count_task_id:
+                      type: string
+                      example: ct-1
+                    bin:
+                      type: string
+                      example: WH1-STOR-AMB-A01-01-01-A
+                    sku:
+                      type: string
+                      description: Absent when the whole bin is to be counted.
+                      example: SKU-1
+                    reason:
+                      type: string
+                      example: MANUAL
                 replenishment:
                   type: object
                   description: >-
