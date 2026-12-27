@@ -284,7 +284,9 @@ components:
         (ADR-0050) carries the same `sku`, `from_bin`, `to_bin` and `quantity` plus the additive
         `request_ref` (the replenishment request id) instead of `relocation_ref`; inventory-storage
         applies it as a RelocateStock with reason REPLENISHMENT (its ADR 0041), `source_ref` =
-        `request_ref`. Consumed by wes-work-planning,
+        `request_ref`. A COUNT task's TaskCompleted (ADR-0081) carries `count_ref`,
+        `counted_quantity` (0 allowed), `from_bin` (the counted bin) and `sku` when one SKU was
+        counted, and no `quantity`. Consumed by wes-work-planning,
         labor-performance and inventory-storage.
       contentType: application/cloudevents+json
       tags:
@@ -346,6 +348,7 @@ components:
                   - ARRIVAL
                   - RELOCATE
                   - REPLENISH
+                  - COUNT
                   description: The completed task's own type; omitted only when the task can no longer
                     be found.
                 order_ref:
@@ -414,6 +417,18 @@ components:
                     WorkReleased.data.replenishment.request_id; inventory-storage records it as the
                     StockRelocated source_ref (reason REPLENISHMENT) and pick-face-replenishment closes
                     the request by it. Omitted on every other task type.
+                count_ref:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: COUNT only (ADR-0081; additive, the event stays v1). The count task id
+                    from WorkReleased.data.count.count_task_id. A COUNT completion also carries from_bin
+                    (the counted bin) and sku when one SKU was counted.
+                counted_quantity:
+                  type: integer
+                  format: int32
+                  minimum: 0
+                  description: COUNT only (ADR-0081). The units counted; 0 is an empty bin.
                 batch_id:
                   type: string
                   minLength: 1
@@ -505,6 +520,29 @@ components:
             to_bin: WH1-FWD-AMB-A01-01-01-A
             quantity: 20
             request_ref: req-9
+      - name: taskCompletedCount
+        summary: A COUNT task (ADR-0081) that found the bin empty.
+        headers:
+          content-type: application/cloudevents+json; charset=UTF-8
+          traceparent: 00-8812c36621d214139a08949823716b93-14ddf02dbd8913ba-01
+        payload:
+          specversion: "1.0"
+          id: 6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b
+          source: /warehouse/fulfillment-execution
+          type: com.warehouse.wes.fulfillment-execution.task.TaskCompleted
+          subject: task-cnt-1
+          time: '2026-09-30T15:00:00Z'
+          datacontenttype: application/json
+          dataschema: urn:warehouse:fulfillment-execution:events:TaskCompleted:v1
+          data:
+            task_id: task-cnt-1
+            station_id: station-07
+            work_unit_id: count-ct-1
+            duration_seconds: 40
+            task_type: COUNT
+            from_bin: WH1-STOR-AMB-A01-01-01-A
+            count_ref: ct-1
+            counted_quantity: 0
     TaskCPTMissed:
       name: TaskCPTMissed
       title: TaskCPTMissed
@@ -2169,6 +2207,30 @@ components:
                       - URGENT
                       description: The request urgency. Recorded on the task and shown on its read model;
                         claimNext orders by CPT only (ADR-0050), so urgency is expressed upstream by an earlier CPT.
+                count:
+                  type: object
+                  description: Present ONLY on work released on the COUNT process path (ADR-0081;
+                    additive). One bin count. It creates a COUNT task only with COUNT_TASKS_MODE=on;
+                    with it off, or on another path, the release is rejected and dead-lettered.
+                  required:
+                  - count_task_id
+                  - bin
+                  properties:
+                    count_task_id:
+                      type: string
+                      minLength: 1
+                      maxLength: 200
+                      description: The count task. Published as TaskCompleted.count_ref.
+                    bin:
+                      type: string
+                      minLength: 1
+                      description: The bin to count.
+                    sku:
+                      type: string
+                      description: Optional; absent when the whole bin is counted.
+                    reason:
+                      type: string
+                      description: Why the count was raised.
                 pick:
                   type: object
                   description: Present ONLY on work released on the PICK path with scan confirmation
@@ -4884,6 +4946,10 @@ components:
                 site_id:
                   type: string
                   description: The site the pick was worked at; omitted when unknown.
+                work_unit_id:
+                  type: string
+                  description: The shorted task's work unit, so wes-work-planning can free its WIP
+                    slot (additive); omitted when unknown.
       examples:
       - name: pickShortReported
         headers:
@@ -4908,6 +4974,7 @@ components:
             order_ref: order-42
             line_no: 1
             site_id: WH1
+            work_unit_id: order-42-line-1
     AnalyticsTaskTransportExhausted:
       name: AnalyticsTaskTransportExhausted
       title: TaskTransportExhausted
