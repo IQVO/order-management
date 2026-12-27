@@ -5079,8 +5079,10 @@ components:
           enum: [OPEN, COMPLETED]
         outcome:
           type: string
-          enum: [MATCH, SHORT, OVER]
-          description: Present once COMPLETED.
+          enum: [MATCH, SHORT, OVER, RECOUNT_NEEDED]
+          description: >-
+            Present once COMPLETED. RECOUNT_NEEDED: a floor count was not booked
+            because the bin's level moved; a new task replaced this one.
         raisedAt:
           type: string
           format: date-time
