@@ -5034,6 +5034,11 @@ components:
           nullable: true
           type: boolean
           default: false
+        shortPickRecount:
+          nullable: true
+          type: boolean
+          default: false
+          description: Raise a task for the bin and SKU of a pick reported short (ADR 0067).
         cadenceIntervalHours:
           nullable: true
           type: integer
@@ -5068,7 +5073,7 @@ components:
           description: Absent when the whole bin is to be counted.
         reason:
           type: string
-          enum: [MANUAL, LOW_AFTER_PICK, OVERAGE, CADENCE, OBSERVATION]
+          enum: [MANUAL, LOW_AFTER_PICK, OVERAGE, CADENCE, OBSERVATION, SHORT_PICK]
         dueAt:
           type: string
           format: date-time
